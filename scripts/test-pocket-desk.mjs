@@ -25,6 +25,7 @@ const lakeside = coordinates.stations.find((s) => s.id === 'lakeside').exits[0];
 const soraCsv = '\ufeffDate,SORA,1M,3M\n"13/10/2026","1.0846","1.2894","1.2366"\n12/10/2026,1.2026,1.2900,1.2400\n';
 const fixtures = {
   'pub?output=csv': soraCsv,
+  '/v8/finance/chart/': { chart: { error: { description: 'Fixture unavailable' } } },
   'valuation-data.json': { rows: [{ date: '2026-10-12', spx: 7807.24, eps: 406.12, pe: 19.22 }] },
   'data/index.json': index,
   [`network.v${index.datasetVersion}.json`]: network,
@@ -134,7 +135,7 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
     get result() { return result; }, get locationCalls() { return locationCalls; }, get completed() { return completed; },
     async run() { await new AsyncFunction(...Object.keys(env), source)(...Object.values(env)); return result; },
     async api() {
-      const exports = 'return { validIso,parseSora,validSpxRows,distanceKm,travelCard,nearestStation,singaporeServiceDate,makeTrainEngine,chosenCards,widgetDimensions,readSettings,trainCard,airCard,soraCard,spxCard,currentLocation,cached,buildWidget,loadAir,setupAir,chartGeometry,largeLayout,peDial,airDial,routeRail };';
+      const exports = 'return { parseSpxQuote,validSpxQuote,loadSpxQuote,validIso,parseSora,validSpxRows,distanceKm,travelCard,nearestStation,singaporeServiceDate,makeTrainEngine,chosenCards,widgetDimensions,readSettings,trainCard,airCard,soraCard,spxCard,currentLocation,cached,buildWidget,loadAir,setupAir,chartGeometry,largeLayout,peDial,airDial,routeRail };';
       return new AsyncFunction(...Object.keys(env), source.replace(/await run\(\);\s*$/, exports))(...Object.values(env));
     },
   };
@@ -561,6 +562,49 @@ await test('Large layout stays asymmetric with separate source links and honest 
   assert.match(widgetText(rt),/Historical · 29 Jul · verify/); assert.match(widgetText(rt),/Location now/);
   assert.match(widgetText(rt),/US AQI · model/); assert.match(widgetText(rt),/CAMS \/ Open-Meteo/);
   assert.equal(api.largeLayout({width:292,height:311}).finance,103);
+});
+const quoteFixture = (overrides = {}) => ({ chart: { result: [{ meta: { symbol: '^GSPC', instrumentType: 'INDEX', regularMarketPrice: 8000, regularMarketTime: (NOW - 60000) / 1000, ...overrides } }], error: null } });
+await test('Fresh SPX quote recomputes P/E without rewriting history or EPS date', async () => {
+  const rt = runtime({ fixtureOverrides: { '/v8/finance/chart/': quoteFixture() } }), api = await rt.api();
+  const card = await api.spxCard();
+  assert.equal(card.value, 8000 / 406.12); assert.equal(card.epsDate, '2026-10-12');
+  assert.equal(card.series[0].value, 19.22); assert.match(card.foot, /Quote 14 Oct 09:59Z/);
+  assert.match(card.epsFoot, /EPS 12 Oct/); assert.equal(card.warning, false);
+  await rt.run(); assertWidget(rt, api.widgetDimensions('large'));
+});
+await test('Wrong instrument, malformed, future and ancient quotes retain dated snapshot', async () => {
+  for (const bad of [{symbol:'SPY'}, {instrumentType:'ETF'}, {regularMarketPrice:0}, {regularMarketPrice:'8000'}, {regularMarketTime:NaN}, {regularMarketTime:String(NOW/1000)}, {regularMarketTime:(NOW+120000)/1000}, {regularMarketTime:(NOW-8*DAY)/1000}]) {
+    const rt = runtime({ fixtureOverrides: { '/v8/finance/chart/': quoteFixture(bad) } }), api=await rt.api();
+    const card=await api.spxCard(); assert.equal(card.value,19.22); assert.match(card.foot,/Snapshot 12 Oct/); assert.equal(card.warning,true);
+  }
+});
+await test('Weekend last quote preserves actual timestamp, never claims live data', async () => {
+  const friday=Date.parse('2026-10-16T20:00:00Z'), sunday=Date.parse('2026-10-18T12:00:00Z');
+  const rt=runtime({mockTime:sunday,fixtureOverrides:{'/v8/finance/chart/':quoteFixture({regularMarketTime:friday/1000})}}), api=await rt.api();
+  const card=await api.spxCard();assert.equal(card.value,8000/406.12);assert.match(card.foot,/16 Oct 20:00Z/);assert.doesNotMatch(card.foot,/live|today/i);assert.equal(card.warning,true);
+});
+await test('Quote cache has independent ten-minute TTL and labels provider failures', async () => {
+  const files=new Map();
+  let rt=runtime({files,fixtureOverrides:{'/v8/finance/chart/':quoteFixture()}}), api=await rt.api(); await api.spxCard();
+  rt=runtime({files,mockTime:NOW+5*60000, failure:'/v8/finance/chart/'});api=await rt.api();let card=await api.spxCard();
+  assert.equal(rt.requests.length,0);assert.match(card.foot,/Quote/);
+  rt=runtime({files,mockTime:NOW+11*60000, failure:'/v8/finance/chart/'});api=await rt.api();card=await api.spxCard();
+  assert.equal(rt.requests.length,1);assert.match(card.foot,/Cached/);assert.equal(card.warning,true);assert.equal(card.value,8000/406.12);
+  // Refreshed cache metadata must not make an ancient observed quote fresh.
+  const saved=JSON.parse(files.get('/docs/pocket-desk/spx-quote-v1.json'));saved.value.time=NOW-8*DAY;saved.fetchedAt=NOW;files.set('/docs/pocket-desk/spx-quote-v1.json',JSON.stringify(saved));
+  rt=runtime({files,failure:'/v8/finance/chart/'});api=await rt.api();card=await api.spxCard();assert.match(card.foot,/Snapshot/);
+});
+await test('Quote older than EPS snapshot is not used and no-cache errors are safe', async () => {
+  const rt=runtime({fixtureOverrides:{'/v8/finance/chart/':quoteFixture({regularMarketTime:Date.parse('2026-10-11T20:00:00Z')/1000})}}),api=await rt.api();
+  assert.match((await api.spxCard()).foot,/Snapshot/);
+  const offline=runtime({offline:true});assert.equal((await (await offline.api()).spxCard()).unavailable,true);
+});
+await test('SPX-only widgets request twenty-minute refresh and accessories retain EPS date', async () => {
+  for (const family of ['small','medium','accessoryInline','accessoryCircular','accessoryRectangular']) {
+    const rt=runtime({family,parameter:'spx',fixtureOverrides:{'/v8/finance/chart/':quoteFixture()}});
+    await rt.run();assert.equal(rt.result.refreshAfterDate.getTime(),NOW+20*60000);
+    if (family.startsWith('accessory')) { assert.match(widgetText(rt),/SPX E12\/10/);assert.match(widgetText(rt),/14 Oct 09:59Z/); }
+  }
 });
 const capture=process.argv.find((arg)=>arg.startsWith('--capture='));
 if(capture) { writeFileSync(capture.slice('--capture='.length),JSON.stringify(captures,null,2));console.log(`Captured ${captures.length} render trees.`); }

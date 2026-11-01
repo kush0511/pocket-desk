@@ -13,6 +13,7 @@ const PD = {
   soraSite: 'https://kush0511.github.io/sora-rates/',
   soraData: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSetwT6jWgq4H6LPeIp3hB_hgo4HdF1P1Q7pu0JYlaUqXnzxbonDFpA_Myndbv3ewsbFOyGhW6kxLro/pub?output=csv',
   spxSite: 'https://kush0511.github.io/spy-valuation-bands/',
+  spxQuote: 'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1m&range=1d',
   spxData: 'https://raw.githubusercontent.com/kush0511/spy-valuation-bands/main/src/data/valuation-data.json',
   trainSite: 'https://kush0511.github.io/sg-last-train-home/',
   trainData: 'https://raw.githubusercontent.com/kush0511/sg-last-train-home/main/',
@@ -156,6 +157,33 @@ async function loadSpx() {
     return json.rows.filter((r) => validSpxRows([r])).sort((a, b) => a.date.localeCompare(b.date)).slice(-60);
   }, validSpxRows);
 }
+// Yahoo's public chart feed is unofficial: always retain a dated snapshot fallback.
+// SPX index prices and index EPS have matching units; SPY ETF prices do not.
+function validSpxQuote(q) {
+  return q && q.symbol === '^GSPC' && q.instrumentType === 'INDEX' && finite(q.price) && q.price > 0
+    && finite(q.time) && q.time > 0 && q.time <= now() + 60000 && age(q.time) <= 7 * PD.day;
+}
+function parseSpxQuote(json) {
+  if (json?.chart?.error) throw new Error('Quote provider error');
+  const m = json?.chart?.result?.[0]?.meta;
+  if (!finite(m?.regularMarketTime)) throw new Error('Missing quote time');
+  const q = { symbol: m?.symbol, instrumentType: m?.instrumentType, price: m?.regularMarketPrice, time: m?.regularMarketTime * 1000 };
+  if (!validSpxQuote(q)) throw new Error('Invalid index quote');
+  return q;
+}
+async function loadSpxQuote() {
+  return cached('spx-quote-v1', 10 * 60000, 7 * PD.day, async () => {
+    const request = new Request(PD.spxQuote); request.timeoutInterval = 8;
+    request.headers = { 'User-Agent': 'Mozilla/5.0' };
+    const json = await request.loadJSON();
+    if (request.response && (request.response.statusCode < 200 || request.response.statusCode >= 300)) throw new Error('Quote unavailable');
+    return parseSpxQuote(json);
+  }, validSpxQuote);
+}
+function quoteStamp(time) {
+  const iso = new Date(time).toISOString();
+  return `${shortDate(iso.slice(0, 10))} ${iso.slice(11, 16)}Z`;
+}
 function validTrainData(d) {
   if (!d || !validIso(d.date) || !Array.isArray(d.stations) || !Array.isArray(d.patterns) || !Array.isArray(d.rules) || !d.holidays || !Array.isArray(d.adjustments)) return false;
   if (!d.stations.length || !d.patterns.length || !d.published) return false;
@@ -268,9 +296,21 @@ async function spxCard() {
   try {
     const result = await loadSpx(), rows = result.value, last = rows[rows.length - 1];
     if (isoAge(last.date) > 30 || isoAge(last.date) < -1) throw new Error('Old valuation');
-    const band = last.pe < 16 ? 'Below 16× band' : last.pe > 26 ? 'Above 26× band' : last.pe % 2 === 0 ? `At ${last.pe}× band` : `${Math.floor(last.pe / 2) * 2}–${Math.ceil(last.pe / 2) * 2}× band`;
-    return { key: 'spx', title: 'S&P 500', metric: last.pe.toFixed(2), unit: '×', label: 'Forward P/E', detail: band,
-      foot: sourceFoot(last.date, result.offline), warning: result.offline || isoAge(last.date) > 4, url: PD.spxSite, value: last.pe,
+    let quoteResult = null;
+    try {
+      const candidate = await loadSpxQuote();
+      // Reject quotes from an earlier UTC date; the daily snapshot has no intraday timestamp.
+      if (candidate.value.time >= Date.parse(last.date + 'T00:00:00Z')) quoteResult = candidate;
+    } catch { /* the dated valuation snapshot remains usable */ }
+    const quote = quoteResult?.value;
+    const pe = quote ? quote.price / last.eps : last.pe;
+    const band = pe < 16 ? 'Below 16× band' : pe > 26 ? 'Above 26× band' : pe % 2 === 0 ? `At ${pe}× band` : `${Math.floor(pe / 2) * 2}–${Math.ceil(pe / 2) * 2}× band`;
+    return { key: 'spx', title: 'S&P 500', metric: pe.toFixed(2), unit: '×', label: 'Forward P/E', detail: band,
+      // Quote time is observation time, not download time; weekends retain the last market quote.
+      foot: quote ? `${quoteResult.offline ? 'Cached' : 'Quote'} ${quoteStamp(quote.time)}` : `Snapshot ${shortDate(last.date)}${result.offline ? ' · cached' : ''}`,
+      epsFoot: `EPS ${shortDate(last.date)} · StreetStats`,
+      warning: !quote || quoteResult.offline || age(quote.time) > PD.hour || result.offline || isoAge(last.date) > 4,
+      url: PD.spxSite, value: pe, quote, epsDate: last.date,
       series: rows.map((r) => ({ date: r.date, value: r.pe })) };
   } catch { return emptyCard('spx', 'S&P 500', 'Valuation unavailable', 'Open the valuation dashboard', PD.spxSite); }
 }
@@ -545,7 +585,7 @@ function drawSpx(parent, card, width, height) {
   textLine(stack, 'S&P 500', width, 12, 10, COLORS.spx, 'semibold', true);
   textLine(stack, 'Forward P/E', width, 12, 9, COLORS.muted, 'medium', true);
   const showHistory = height >= 126 && card.series?.length > 1;
-  const dialHeight = Math.max(35, Math.min(66, height - 60 - (showHistory ? 14 : 0)));
+  const dialHeight = Math.max(35, Math.min(66, height - 71 - (showHistory ? 14 : 0)));
   const gauge = column(stack, width, dialHeight); gauge.backgroundImage = peDial(card.value, width, dialHeight);
   const metricSize = width < 110 ? 19 : width < 130 ? 22 : 25;
   gauge.addSpacer(); textLine(gauge, `${card.metric}${card.unit || ''}`, width, Math.ceil(metricSize * 1.2), metricSize, COLORS.text, 'bold', true);
@@ -554,6 +594,7 @@ function drawSpx(parent, card, width, height) {
   if (showHistory) addGraphic(stack, sparkline(card.series, width, 14), width, 14);
   stack.addSpacer();
   sourceLine(stack, card, width);
+  if (card.epsFoot) textLine(stack, card.epsFoot, width, 11, 8, COLORS.faint);
   return stack;
 }
 function ticketStamp(state, size) {
@@ -694,7 +735,7 @@ function buildWidget(cards, family) {
   if (family.startsWith('accessory')) {
     widget.setPadding(0, 0, 0, 0);
     const card = cards[0];
-    const title = card.key === 'air' ? 'US AQI model' : card.key === 'train' && card.label === 'Historical estimate' ? 'Historical train' : card.title;
+    const title = card.key === 'spx' && card.epsDate ? `SPX E${card.epsDate.slice(8, 10)}/${card.epsDate.slice(5, 7)}` : card.key === 'air' ? 'US AQI model' : card.key === 'train' && card.label === 'Historical estimate' ? 'Historical train' : card.title;
     if (family === 'accessoryInline') addText(widget, `${title} ${card.metric}${card.unit || ''} · ${card.foot}`, 12);
     else {
       addText(widget, title, 10); addText(widget, `${card.metric}${card.unit || ''}`, 20, COLORS.text, 'bold');
@@ -825,7 +866,7 @@ async function run() {
   };
   const cards = await Promise.all(keys.map((key) => loaders[key]()));
   const widget = buildWidget(cards, family);
-  widget.refreshAfterDate = new Date(now() + (keys.includes('train') || keys.includes('air') ? 20 * 60000 : 3 * PD.hour));
+  widget.refreshAfterDate = new Date(now() + (keys.includes('train') || keys.includes('air') || keys.includes('spx') ? 20 * 60000 : 3 * PD.hour));
   if (config.runsInWidget || config.runsInAccessoryWidget) Script.setWidget(widget);
   else if (family === 'small') await widget.presentSmall();
   else if (family === 'medium') await widget.presentMedium();

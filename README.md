@@ -7,7 +7,7 @@ NIGHT SHIFT: an expressive, source-labelled Scriptable instrument panel for your
 The large widget combines four distinctly shaped instruments:
 
 - **SORA:** overnight rate, 1M and 3M compounded rates, a real three-series history chart, and observation date, using the public sheet behind [SORA Rates](https://kush0511.github.io/sora-rates/).
-- **S&P 500:** next-12-month forward P/E on a calibrated 16–26× dial, using the dated snapshot behind [Valuation Bands](https://kush0511.github.io/spy-valuation-bands/). The dial is a visual reference, not an investment recommendation; values outside its range remain visible numerically.
+- **S&P 500:** next-12-month forward P/E on a calibrated 16–26× dial, using the latest available Yahoo S&P 500 index quote and dated earnings snapshot behind [Valuation Bands](https://kush0511.github.io/spy-valuation-bands/). The dial is a visual reference, not an investment recommendation; values outside its range remain visible numerically.
 - **Last train:** a full-width orange journey ticket with line-coloured route segments and nearest mapped MRT exit → Lakeside by default, calculated using the [Last Train Home](https://kush0511.github.io/sg-last-train-home/) routing engine. Manual origin/destination and transfer buffer are configurable.
 - **Air quality:** a radial US AQI model instrument for your selected location, with source time and CAMS/Open-Meteo attribution. This is not a nearby sensor reading or Singapore PSI.
 
@@ -49,7 +49,9 @@ Medium/large cards link separately. Small widgets have one tap target. The site 
 ## Data provenance
 
 - SORA: public Google Sheet used by the existing `sora-rates` dashboard; inspect that project's sourcing before financial decisions.
-- S&P 500: `spy-valuation-bands/src/data/valuation-data.json`, sourced by that dashboard from StreetStats. Observation date is distinct from retrieval time.
+- S&P 500: forward P/E = latest available **S&P 500 index (`^GSPC`) quote / StreetStats next-twelve-month index EPS**. SPY is an ETF and its price is not interchangeable with the SPX index numerator. Historical charts remain the original daily observations.
+- Price: Yahoo Finance's public chart feed, cached independently for 10 minutes. The [Yahoo exchange list](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html) identifies S&P indices as real-time; this unofficial no-key endpoint has no availability guarantee. The widget displays the actual quote timestamp in UTC (`Z`), not download time. A weekend/closed-market reading remains the last available quote, not a new live price. Quotes older than one hour warn; those over seven days old, malformed or older than the EPS snapshot are not used.
+- EPS: `spy-valuation-bands/src/data/valuation-data.json`, sourced from StreetStats; its observation date is shown separately. Earnings are estimates, not live data. Failed price requests use a labelled valid cached quote or a labelled dated snapshot. Neither refresh nor provider availability is guaranteed; the widget never promises continuous live prices.
 - Train routing: MIT-licensed `sg-last-train-home` engine, adapted to Scriptable with source notice retained. Versioned network, timetable and transfer JSON are checked before use.
 - Station coordinates: Contains information from **LTA MRT Station Exit (GEOJSON)**, accessed on 2026-10-14 from [data.gov.sg](https://data.gov.sg/datasets/d_b39d3a0871985372d7e1637193335da5/view), made available under the [Singapore Open Data Licence 1.0](https://data.gov.sg/open-data-licence). 146 operating MRT stations and 537 exits matched to the routing-network whitelist. No LRT-only/future station is selected automatically.
 - Air quality: [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api), CAMS model data.
@@ -61,6 +63,7 @@ npm ci
 npm run lint
 npm run test:pocket
 npm run test:stations
+npm run test:spx
 PAGES_BASE_PATH=/pocket-desk npm run build
 ```
 

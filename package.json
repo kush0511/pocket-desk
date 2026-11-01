@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test:widgets": "node scripts/test-widgets.mjs",
     "test:pocket": "node scripts/test-pocket-desk.mjs",
+    "test:spx": "node scripts/test-spx-quote.mjs",
     "test:stations": "node scripts/test-station-coordinates.mjs"
   },
   "dependencies": {
