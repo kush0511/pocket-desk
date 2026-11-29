@@ -983,7 +983,9 @@ function getServiceDay(date        )             {
     date,
     dayType,
     publicHoliday,
-    isPublicHolidayEve: Boolean(PUBLIC_HOLIDAYS[addDaysIso(date, 1)])
+    // Only the night before a holiday run starts is extended, not a holiday
+    // followed by another holiday or its observed day.
+    isPublicHolidayEve: !publicHoliday && Boolean(PUBLIC_HOLIDAYS[addDaysIso(date, 1)])
   };
 }
 
@@ -1150,6 +1152,13 @@ function compressRides(edges             )            {
   return rides;
 }
 
+function boardingCode(edges) {
+  const patternId = edges.at(-1).patternId;
+  let index = edges.length - 1;
+  while (index > 0 && edges[index - 1].patternId === patternId) index -= 1;
+  return edges[index].fromCode;
+}
+
 function routeSignature(rides           )         {
   return rides
     .map((ride) => `${ride.patternId}:${ride.fromCode}>${ride.toCode}`)
@@ -1263,7 +1272,11 @@ function findRouteCandidates(
       const newUsedLineIds = new Set(state.usedLineIds);
       newUsedLineIds.add(edgeLineId);
       const newCost = state.cost + edge.minutes + transferCost;
-      const key = `${edge.toStationId}|${edge.patternId}|${newTransfers.length}`;
+      // Routes on the same ride only compete if they boarded it at the same stop.
+      const boardedAt = changesPattern || state.patternId === null
+        ? edge.fromCode
+        : boardingCode(state.edges);
+      const key = `${edge.toStationId}|${edge.patternId}|${newTransfers.length}|${boardedAt}`;
       const previousBest = best.get(key);
       if (previousBest != null && newCost > previousBest + 18) continue;
       if (previousBest == null || newCost < previousBest) best.set(key, newCost);
@@ -1308,25 +1321,29 @@ function remainingMinutes(pattern                , code        )         {
 function lastDepartureFor(
   pattern                ,
   code        ,
-  date        
+  date        ,
+  nextPatternId
 )                {
   let value        ;
   let confidence            ;
   let note        ;
   const category = timetableCategoryForDate(date);
   const ordinaryCategory = getServiceDay(date).dayType;
-  const publishedForCategory =
-    PUBLISHED_LAST_DEPARTURES[pattern.id]?.[category]?.[code] ??
-    PUBLISHED_LAST_DEPARTURES[pattern.id]?.[ordinaryCategory]?.[code];
+  // Connection-specific tables ("pattern>nextPattern") win over the plain one.
+  const lookup = (key) => {
+    if (!key) return undefined;
+    const table = PUBLISHED_LAST_DEPARTURES[key];
+    if (table?.[category]?.[code] != null) return { value: table[category][code], category };
+    if (table?.[ordinaryCategory]?.[code] != null) return { value: table[ordinaryCategory][code], category: ordinaryCategory };
+    return undefined;
+  };
+  const published = lookup(nextPatternId && `${pattern.id}>${nextPatternId}`) ?? lookup(pattern.id);
+  const publishedForCategory = published?.value;
 
-  if (publishedForCategory != null) {
-    value = publishedForCategory;
+  if (published != null) {
+    value = published.value;
     confidence = "exact";
-    note = `Operator-published ${
-      PUBLISHED_LAST_DEPARTURES[pattern.id]?.[category]?.[code] != null
-        ? category.replaceAll("-", " ")
-        : ordinaryCategory.replaceAll("-", " ")
-    } station cutoff`;
+    note = `Operator-published ${published.category.replaceAll("-", " ")} station cutoff`;
   } else if (pattern.exactLastByStop?.[code] != null) {
     value = pattern.exactLastByStop[code];
     confidence = "exact";
@@ -1385,7 +1402,7 @@ function scheduleRouteCandidate(
     const ride = route.rides[index];
     const pattern = PATTERN_BY_ID.get(ride.patternId);
     if (!pattern) throw new Error(`Unknown pattern: ${ride.patternId}`);
-    const last = lastDepartureFor(pattern, ride.fromCode, date);
+    const last = lastDepartureFor(pattern, ride.fromCode, date, route.rides[index + 1]?.patternId);
     let departure = last.value;
     let steppedBackByMinutes = 0;
 
