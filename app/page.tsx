@@ -59,6 +59,7 @@ function TapZones({ prefix }: { prefix: string }) {
 export default async function Home() {
   const code = await readFile(path.join(process.cwd(), "public", "scriptable", "pocket-desk.js"), "utf8");
   const leverageCode = await readFile(path.join(process.cwd(), "public", "scriptable", "pocket-desk-leverage.js"), "utf8");
+  const updaterCode = await readFile(path.join(process.cwd(), "public", "scriptable", "pocket-desk-updater.js"), "utf8");
 
   return (
     <>
@@ -168,6 +169,20 @@ export default async function Home() {
               <summary>View the script <ChevronDown /></summary>
               <pre tabIndex={0} aria-label="Pocket Desk script source"><code>{code}</code></pre>
             </details>
+          </div>
+          <div className="download-panel" id="update">
+            <div className="download-head">
+              <span className="script-icon"><RefreshCw /></span>
+              <div><h3>Update without pasting</h3><p>Paste the updater once as <strong>Pocket Desk Updater</strong>. After that, one tap installs the latest Pocket Desk and leverage module. Settings and Keychain credentials stay.</p></div>
+            </div>
+            <div className="install-actions-wrap">
+              <div className="install-actions">
+                <a className="button button-primary" href="scriptable:///run?scriptName=Pocket%20Desk%20Updater&mode=latest"><RefreshCw />Update now</a>
+              </div>
+              <p className="copy-status">Opens Scriptable and replaces the code of every Pocket Desk copy it finds. For Siri, add Scriptable’s <strong>Run Script</strong> action with Pocket Desk Updater in Shortcuts.</p>
+            </div>
+            <InstallActions code={updaterCode} downloadUrl={`${BASE}/scriptable/pocket-desk-updater.js`} fileName="pocket-desk-updater.js"
+              copyLabel="Copy updater" note="First time only: paste into a new script named Pocket Desk Updater." />
           </div>
           <div className="download-panel" id="leverage">
             <div className="download-head">

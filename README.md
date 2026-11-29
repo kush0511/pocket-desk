@@ -21,7 +21,7 @@ Stale or cached rates are drawn muted instead of looking live. Preview images on
 2. Open the Pocket Desk site, tap **Copy script**, create a script in Scriptable with **+**, paste, and name it **Pocket Desk**. The download is `public/scriptable/pocket-desk.js`.
 3. Run it once in Scriptable. Choose **Set up last train** to enable nearest-MRT location or enter stations manually. Lakeside is the default destination. Location also picks your forecast region on the phone. Air quality (small and medium only) is a separate opt-in.
 4. Long-press your Home Screen or Today View, add a **Scriptable** widget, choose **Large**, and set its script to Pocket Desk in **Edit Widget**.
-5. To update later, replace the script contents. Settings are kept separately in Scriptable's local documents, so replacing code does not erase them.
+5. To update later, paste `public/scriptable/pocket-desk-updater.js` once as a script named **Pocket Desk Updater**. Then tap **Update now** on the site (or run it from Shortcuts or Siri): it downloads the latest Pocket Desk and leverage module and writes them over every installed copy, keeping each file's icon. Settings and Keychain credentials are kept, and the previous code is backed up so **Restore previous** can undo it. It can also install the version from before the leverage changes (`c3c272c`) for comparison.
 
 ### Sizes and parameters
 
