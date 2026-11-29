@@ -1079,6 +1079,9 @@ function buildNightPlatform(widget, cards, dimension) {
   const p = npPainter(dimension);
   p.rect(0, 0, 338, 354, NP.paper);
   npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
+  // When iOS last ran this widget, in the phone's time zone (iOS decides the refresh schedule).
+  const ran = new Date(now());
+  p.text('UPDATED ' + String(ran.getHours()).padStart(2, '0') + ':' + String(ran.getMinutes()).padStart(2, '0'), 316, 24, 1, NP.grey, 1, 'right');
   npMarkets(p, byKey.sora, byKey.spx);
   npWeather(p, byKey.weather);
   npLeverage(p, byKey.leverage);

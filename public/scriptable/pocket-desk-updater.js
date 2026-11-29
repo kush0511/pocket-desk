@@ -115,7 +115,7 @@ async function main() {
     writing = true;
     const names = await install(mainCode, leverageCode);
     await say('Installed', 'Updated ' + names.join(', ') + (leverageCode ? ' and ' + LEVERAGE + '.js' : '') +
-      '.\n\nWidgets pick it up on their next refresh.');
+      '.\n\nTo see it now: long-press the widget, Edit Widget, and add or remove an x in Parameter (the large widget ignores it), then tap outside. A changed configuration usually makes iOS redraw the widget; the UPDATED time in its top-right corner shows when it last ran.');
   } catch (err) {
     await say('Update failed', String((err && err.message) || err) +
       (writing ? '\n\nSome files may have been written; run Restore previous to undo.' : '\n\nNothing was replaced.'));
