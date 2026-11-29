@@ -107,6 +107,7 @@ const walk = (node, x, y) => {
     if (node.axis === 'h') cx += w; else cy += h;
   }
 };
+if (result.backgroundImage) paint(result.backgroundImage, 0, 0);
 walk(result, 0, 0);
 if (process.argv.includes('--zones')) for (const [x, y, w, h] of zones) svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#ff00aa" stroke-dasharray="3 2"/>`;
 svg += '</g></svg>';

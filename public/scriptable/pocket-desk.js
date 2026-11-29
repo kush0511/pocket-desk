@@ -7,6 +7,8 @@
 // Air quality: CAMS model via Open-Meteo, US AQI (not Singapore PSI).
 // Train: SG Last Train Home planning model, never a live ETA or service guarantee.
 
+// Shown in the widget corner and the tap probe, so you can tell which build iOS is running.
+const PD_BUILD = 'B5';
 const PD = {
   version: 1,
   site: 'https://kush0511.github.io/pocket-desk/',
@@ -1074,13 +1076,6 @@ function npLeverage(p, card) {
   p.rect(bx + pos, by, 3, 8, hex);
   p.text(v.min.toFixed(2), bx - 3, by + 1, 1, NP.muted, 1, 'right');
 }
-// Invisible content that gives a link stack something tappable to hold.
-function linkAnchor(stack) {
-  const anchor = stack.addText('.');
-  anchor.font = Font.systemFont(8); anchor.textColor = new Color('FFFFFF', 0.01); anchor.lineLimit = 1; anchor.minimumScaleFactor = 1;
-  stack.addSpacer();
-  return anchor;
-}
 function buildNightPlatform(widget, cards, dimension) {
   const byKey = Object.fromEntries(cards.map((c) => [c.key, c]));
   const p = npPainter(dimension);
@@ -1088,51 +1083,49 @@ function buildNightPlatform(widget, cards, dimension) {
   npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
   // When iOS last ran this widget, in the phone's time zone (iOS decides the refresh schedule).
   const ran = new Date(now());
-  p.text('UPDATED ' + String(ran.getHours()).padStart(2, '0') + ':' + String(ran.getMinutes()).padStart(2, '0'), 316, 24, 1, NP.grey, 1, 'right');
+  p.text('UPDATED ' + String(ran.getHours()).padStart(2, '0') + ':' + String(ran.getMinutes()).padStart(2, '0') + ' ' + PD_BUILD, 316, 24, 1, NP.grey, 1, 'right');
   npMarkets(p, byKey.sora, byKey.spx);
   npWeather(p, byKey.weather);
   npLeverage(p, byKey.leverage);
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
   widget.backgroundColor = color(NP.paper);
+  // The whole drawing is the widget's background, outside every link.
+  widget.backgroundImage = npTile(p, -p.ox / p.s, -p.oy / p.s, dimension.width / p.s, dimension.height / p.s).image;
   // A tap that no section link catches opens a chooser in Scriptable instead of
   // silently going to the train card's link (Maps when you're at home).
   widget.url = runUrl('open=menu');
   const top = npSnap(p.oy), left = npSnap(p.ox);
   widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
-  // Each tap zone holds its own slice of the drawing (design units).
-  // iOS only honours a stack's link when the stack holds something other than
-  // images. The earlier card layouts (text over drawings) always opened their
-  // links; Night Platform's empty and image-only link stacks never did. So each
-  // link zone wears its drawing as the stack background and holds one
-  // practically invisible character for the link to attach to.
-  const tile = (parent, zx, zy, zw, zh, url) => {
-    const t = npTile(p, zx, zy, zw, zh), stack = column(parent, t.width, t.height);
-    if (url) {
-      stack.url = url;
-      stack.backgroundImage = t.image;
-      linkAnchor(stack);
-    } else addGraphic(stack, t.image, t.width, t.height);
-    return t;
+  // Link zones (design units) laid over the drawing. A link only catches taps on
+  // content SwiftUI can hit-test: text, or a colour that isn't fully clear.
+  // Empty stacks, and stacks holding only pictures, let every tap fall through
+  // to the widget URL. So each zone is an empty stack with a paper-coloured
+  // tint at 1.2% opacity: invisible, but it covers the whole zone.
+  const zone = (parent, zx, zy, zw, zh, url) => {
+    const x0 = npSnap(p.ox + zx * p.s), y0 = npSnap(p.oy + zy * p.s);
+    const stack = column(parent, npSnap(p.ox + (zx + zw) * p.s) - x0, npSnap(p.oy + (zy + zh) * p.s) - y0);
+    if (url) { stack.url = url; stack.backgroundColor = new Color(NP.paper, 0.012); }
+    return stack;
   };
   const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
-  tile(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
+  zone(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
   const markets = row(178, 78);
   // The SORA/SPY boundary sits clear of both the rates column and the 19.22× figure.
-  tile(markets, 0, 178, 214, 78, byKey.sora?.url || PD.soraSite);
-  tile(markets, 214, 178, 124, 78, byKey.spx?.url || PD.spxSite);
+  zone(markets, 0, 178, 214, 78, byKey.sora?.url || PD.soraSite);
+  zone(markets, 214, 178, 124, 78, byKey.spx?.url || PD.spxSite);
   const bottom = row(256, 98);
-  tile(bottom, 0, 256, 246, 98, PD.weatherSite);
+  zone(bottom, 0, 256, 246, 98, PD.weatherSite);
   const rightX0 = npSnap(p.ox + 246 * p.s), rightX1 = npSnap(p.ox + 338 * p.s);
   const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 256 * p.s));
-  tile(right, 246, 256, 92, 52, byKey.leverage?.url || setupUrl('leverage'));
+  zone(right, 246, 256, 92, 52, byKey.leverage?.url || setupUrl('leverage'));
   const yA = npSnap(p.oy + 308 * p.s), yB = npSnap(p.oy + 344 * p.s);
   const buttons = fixedRow(right, rightX1 - rightX0, yB - yA);
-  tile(buttons, 246, 308, 10, 36, null);
-  tile(buttons, 256, 308, 36, 36, PD.courtsSite);
-  tile(buttons, 292, 308, 36, 36, PD.seerrSite);
-  tile(buttons, 328, 308, 10, 36, null);
-  tile(right, 246, 344, 92, 10, null);
+  zone(buttons, 246, 308, 10, 36, null);
+  zone(buttons, 256, 308, 36, 36, PD.courtsSite);
+  zone(buttons, 292, 308, 36, 36, PD.seerrSite);
+  zone(buttons, 328, 308, 10, 36, null);
+  zone(right, 246, 344, 92, 10, null);
   return widget;
 }
 function buildWidget(cards, family) {
@@ -1261,26 +1254,38 @@ async function openMenu(settings) {
   if (choice < 0) return;
   if (items[choice][1]) Safari.open(items[choice][1]); else await setupLeverage();
 }
-// Diagnostic: set the large widget's Parameter to "tapprobe" and tap each band.
-// Each band is a different way of making a tap target; the alert names the one iOS delivered.
+// Diagnostic: set a large widget's Parameter to "tapprobe" and tap the RIGHT END
+// of each band (away from any words). Each band builds its link a different way;
+// the alert names the band iOS delivered, or WHOLE WIDGET if the band's link was ignored.
 function tapProbeWidget() {
-  const w = new ListWidget(); w.backgroundColor = color(NP.paper); w.setPadding(8, 8, 8, 8);
-  w.url = runUrl('tapped=' + encodeURIComponent('WHOLE WIDGET (no band link worked)'));
-  const W = 300, H = 46;
+  const dim = widgetDimensions('large'), padX = 12, padY = 8, W = Math.floor(dim.width - padX * 2), H = 22, HEAD = 11, GAP = 3;
+  const w = new ListWidget(); w.backgroundColor = color(NP.paper); w.setPadding(padY, padX, padY, padX);
+  w.url = runUrl('tapped=' + encodeURIComponent('WHOLE WIDGET (that band ignored the tap)'));
   const swatch = (hex) => { const c = canvas(W, H); c.setFillColor(color(hex)); c.fillRect(new Rect(0, 0, W, H)); return c.getImage(); };
-  const band = (name, build) => {
-    const st = w.addStack(); st.size = new Size(W, H); st.url = runUrl('tapped=' + encodeURIComponent(name));
-    build(st); w.addSpacer(6);
-  };
-  const label = (st, t) => { const x = st.addText(t); x.font = Font.boldSystemFont(14); x.textColor = color(NP.ink); };
-  band('A: text in a coloured stack', (st) => { st.backgroundColor = color('C5F277'); st.setPadding(0, 10, 0, 0); label(st, 'A  text in coloured stack'); st.addSpacer(); });
-  band('B: image only (current widget)', (st) => { const i = st.addImage(swatch('A4CFFF')); i.imageSize = new Size(W, H); });
-  band('C: background image + text', (st) => { st.backgroundImage = swatch('FFB45B'); st.setPadding(0, 10, 0, 0); label(st, 'C  background image + text'); st.addSpacer(); });
-  band('D: background image, no content', (st) => { st.backgroundImage = swatch('82E8CB'); st.addSpacer(); });
-  band('E: empty coloured stack', (st) => { st.backgroundColor = color('D9A6E8'); st.addSpacer(); });
-  band('F: background image + invisible text (Night Platform now)', (st) => { st.backgroundImage = swatch('FF8A80'); linkAnchor(st); });
-  const note = w.addText('Tap each band (B, D, E, F show no text). Outside the bands = whole widget.');
-  note.font = Font.systemFont(10); note.textColor = color(NP.ink);
+  const bands = [
+    ['A', 'colour + word', (st) => { st.backgroundColor = color('C5F277'); word(st); }],
+    ['B', 'picture only', (st) => { const i = st.addImage(swatch('A4CFFF')); i.imageSize = new Size(W, H); }],
+    ['C', 'picture behind + word', (st) => { st.backgroundImage = swatch('FFB45B'); word(st); }],
+    ['D', 'word only (tap the word)', (st) => { word(st); }],
+    ['E', 'colour only', (st) => { st.backgroundColor = color('D9A6E8'); st.addSpacer(); }],
+    ['F', 'picture behind + faint tint', (st) => { st.backgroundImage = swatch('82E8CB'); const t = st.addStack(); t.size = new Size(W, H); t.backgroundColor = new Color(NP.paper, 0.012); }],
+    ['G', 'faint tint over widget picture (Night Platform ' + PD_BUILD + ')', (st) => { st.backgroundColor = new Color(NP.paper, 0.012); st.addSpacer(); }],
+  ];
+  function word(st) { st.setPadding(0, 8, 0, 0); const t = st.addText('word'); t.font = Font.boldSystemFont(12); t.textColor = color(NP.ink); st.addSpacer(); }
+  // Band G sits on the widget's own background picture, like Night Platform's zones.
+  const bg = canvas(dim.width, dim.height); bg.setFillColor(color(NP.paper)); bg.fillRect(new Rect(0, 0, dim.width, dim.height));
+  bg.setFillColor(color('FF8A80')); bg.fillRect(new Rect(padX, padY + 6 * (HEAD + H + GAP) + HEAD, W, H));
+  w.backgroundImage = bg.getImage();
+  for (const [letter, label, build] of bands) {
+    const head = w.addStack(); head.size = new Size(W, HEAD); head.layoutHorizontally();
+    const t = head.addText(letter + '  ' + label); t.font = Font.mediumSystemFont(9); t.textColor = color(NP.ink); t.lineLimit = 1; head.addSpacer();
+    const st = w.addStack(); st.size = new Size(W, H); st.layoutHorizontally();
+    st.url = runUrl('tapped=' + encodeURIComponent(letter + ': ' + label));
+    build(st);
+    w.addSpacer(GAP);
+  }
+  const note = w.addText('Tap the right end of each band. Build ' + PD_BUILD + '.'); note.font = Font.systemFont(9); note.textColor = color(NP.ink);
+  w.addSpacer();
   return w;
 }
 async function run() {
@@ -1291,7 +1296,7 @@ async function run() {
   }
   if (!config.runsInWidget && !config.runsInAccessoryWidget) {
     if (args.queryParameters?.tapped) {
-      await alertMessage('Tap received', args.queryParameters.tapped + '\n\niOS ' + Device.systemVersion() + ' · ' + Device.model());
+      await alertMessage('Tap received', args.queryParameters.tapped + '\n\niOS ' + Device.systemVersion() + ' · ' + Device.model() + ' · build ' + PD_BUILD);
       Script.complete(); return;
     }
     if (args.queryParameters?.open === 'menu') { await openMenu(settings); Script.complete(); return; }
