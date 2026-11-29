@@ -101,6 +101,7 @@ const walk = (node, x, y) => {
   for (const child of node.children || []) {
     if (child.kind === 'image') { paint(child.image, cx, cy); continue; }
     const w = child.size?.width ?? 0, h = child.size?.height ?? 0;
+    if (child.backgroundImage) paint(child.backgroundImage, cx, cy);
     if (child.url) zones.push([cx, cy, w, h]);
     walk(child, cx, cy);
     if (node.axis === 'h') cx += w; else cy += h;

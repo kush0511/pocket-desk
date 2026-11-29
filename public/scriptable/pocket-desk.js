@@ -1074,6 +1074,13 @@ function npLeverage(p, card) {
   p.rect(bx + pos, by, 3, 8, hex);
   p.text(v.min.toFixed(2), bx - 3, by + 1, 1, NP.muted, 1, 'right');
 }
+// Invisible content that gives a link stack something tappable to hold.
+function linkAnchor(stack) {
+  const anchor = stack.addText('.');
+  anchor.font = Font.systemFont(8); anchor.textColor = new Color('FFFFFF', 0.01); anchor.lineLimit = 1; anchor.minimumScaleFactor = 1;
+  stack.addSpacer();
+  return anchor;
+}
 function buildNightPlatform(widget, cards, dimension) {
   const byKey = Object.fromEntries(cards.map((c) => [c.key, c]));
   const p = npPainter(dimension);
@@ -1094,10 +1101,18 @@ function buildNightPlatform(widget, cards, dimension) {
   const top = npSnap(p.oy), left = npSnap(p.ox);
   widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
   // Each tap zone holds its own slice of the drawing (design units).
+  // iOS only honours a stack's link when the stack holds something other than
+  // images. The earlier card layouts (text over drawings) always opened their
+  // links; Night Platform's empty and image-only link stacks never did. So each
+  // link zone wears its drawing as the stack background and holds one
+  // practically invisible character for the link to attach to.
   const tile = (parent, zx, zy, zw, zh, url) => {
     const t = npTile(p, zx, zy, zw, zh), stack = column(parent, t.width, t.height);
-    if (url) stack.url = url;
-    addGraphic(stack, t.image, t.width, t.height);
+    if (url) {
+      stack.url = url;
+      stack.backgroundImage = t.image;
+      linkAnchor(stack);
+    } else addGraphic(stack, t.image, t.width, t.height);
     return t;
   };
   const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
@@ -1251,7 +1266,7 @@ async function openMenu(settings) {
 function tapProbeWidget() {
   const w = new ListWidget(); w.backgroundColor = color(NP.paper); w.setPadding(8, 8, 8, 8);
   w.url = runUrl('tapped=' + encodeURIComponent('WHOLE WIDGET (no band link worked)'));
-  const W = 300, H = 56;
+  const W = 300, H = 46;
   const swatch = (hex) => { const c = canvas(W, H); c.setFillColor(color(hex)); c.fillRect(new Rect(0, 0, W, H)); return c.getImage(); };
   const band = (name, build) => {
     const st = w.addStack(); st.size = new Size(W, H); st.url = runUrl('tapped=' + encodeURIComponent(name));
@@ -1263,7 +1278,8 @@ function tapProbeWidget() {
   band('C: background image + text', (st) => { st.backgroundImage = swatch('FFB45B'); st.setPadding(0, 10, 0, 0); label(st, 'C  background image + text'); st.addSpacer(); });
   band('D: background image, no content', (st) => { st.backgroundImage = swatch('82E8CB'); st.addSpacer(); });
   band('E: empty coloured stack', (st) => { st.backgroundColor = color('D9A6E8'); st.addSpacer(); });
-  const note = w.addText('Tap each band (B, D, E have no text). Outside the bands = whole widget.');
+  band('F: background image + invisible text (Night Platform now)', (st) => { st.backgroundImage = swatch('FF8A80'); linkAnchor(st); });
+  const note = w.addText('Tap each band (B, D, E, F show no text). Outside the bands = whole widget.');
   note.font = Font.systemFont(10); note.textColor = color(NP.ink);
   return w;
 }
