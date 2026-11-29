@@ -8,7 +8,7 @@
 // Train: SG Last Train Home planning model, never a live ETA or service guarantee.
 
 // Shown in the widget corner and the tap probe, so you can tell which build iOS is running.
-const PD_BUILD = 'B5';
+const PD_BUILD = 'B6';
 const PD = {
   version: 1,
   site: 'https://kush0511.github.io/pocket-desk/',
@@ -486,7 +486,7 @@ function chosenCards(family, parameter) {
   const p = String(parameter || '').trim().toLowerCase();
   const keys = ['sora', 'spx', 'train', 'air'];
   // Large is the Night Platform: train, rates, valuation and the NEA forecast (no AQI).
-  if (family === 'large' || family === 'extraLarge') return ['train', 'sora', 'spx', 'weather', 'leverage'];
+  if (family === 'large' || family === 'extraLarge') return p === 'nolev' ? ['train', 'sora', 'spx', 'weather'] : ['train', 'sora', 'spx', 'weather', 'leverage'];
   if (family === 'small' || family.startsWith('accessory')) return [keys.includes(p) ? p : 'sora'];
   if (p === 'local') return ['train', 'air'];
   const chosen = [...new Set(p.split(',').map((x) => x.trim()).filter((x) => keys.includes(x)))];
@@ -1081,7 +1081,7 @@ function buildNightPlatform(widget, cards, dimension) {
   const p = npPainter(dimension);
   p.rect(0, 0, 338, 354, NP.paper);
   npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
-  // When iOS last ran this widget, in the phone's time zone (iOS decides the refresh schedule).
+  // When iOS last ran this widget, in the phone's time zone, and which build drew it.
   const ran = new Date(now());
   p.text('UPDATED ' + String(ran.getHours()).padStart(2, '0') + ':' + String(ran.getMinutes()).padStart(2, '0') + ' ' + PD_BUILD, 316, 24, 1, NP.grey, 1, 'right');
   npMarkets(p, byKey.sora, byKey.spx);
@@ -1090,42 +1090,36 @@ function buildNightPlatform(widget, cards, dimension) {
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
   widget.backgroundColor = color(NP.paper);
-  // The whole drawing is the widget's background, outside every link.
-  widget.backgroundImage = npTile(p, -p.ox / p.s, -p.oy / p.s, dimension.width / p.s, dimension.height / p.s).image;
-  // A tap that no section link catches opens a chooser in Scriptable instead of
-  // silently going to the train card's link (Maps when you're at home).
-  widget.url = runUrl('open=menu');
+  widget.url = byKey.train?.url || PD.trainSite;
   const top = npSnap(p.oy), left = npSnap(p.ox);
   widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
-  // Link zones (design units) laid over the drawing. A link only catches taps on
-  // content SwiftUI can hit-test: text, or a colour that isn't fully clear.
-  // Empty stacks, and stacks holding only pictures, let every tap fall through
-  // to the widget URL. So each zone is an empty stack with a paper-coloured
-  // tint at 1.2% opacity: invisible, but it covers the whole zone.
-  const zone = (parent, zx, zy, zw, zh, url) => {
-    const x0 = npSnap(p.ox + zx * p.s), y0 = npSnap(p.oy + zy * p.s);
-    const stack = column(parent, npSnap(p.ox + (zx + zw) * p.s) - x0, npSnap(p.oy + (zy + zh) * p.s) - y0);
-    if (url) { stack.url = url; stack.backgroundColor = new Color(NP.paper, 0.012); }
-    return stack;
+  // Tap zones and their links are exactly the 29 Nov layout that worked on the
+  // phone. The leverage block sits in the old forecast-temperature corner, which
+  // keeps that corner's NEA link.
+  const tile = (parent, zx, zy, zw, zh, url) => {
+    const t = npTile(p, zx, zy, zw, zh), stack = column(parent, t.width, t.height);
+    if (url) stack.url = url;
+    addGraphic(stack, t.image, t.width, t.height);
+    return t;
   };
   const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
-  zone(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
-  const markets = row(178, 78);
+  tile(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
+  const markets = row(178, 80);
   // The SORA/SPY boundary sits clear of both the rates column and the 19.22× figure.
-  zone(markets, 0, 178, 214, 78, byKey.sora?.url || PD.soraSite);
-  zone(markets, 214, 178, 124, 78, byKey.spx?.url || PD.spxSite);
-  const bottom = row(256, 98);
-  zone(bottom, 0, 256, 246, 98, PD.weatherSite);
+  tile(markets, 0, 178, 214, 80, byKey.sora?.url || PD.soraSite);
+  tile(markets, 214, 178, 124, 80, byKey.spx?.url || PD.spxSite);
+  const bottom = row(258, 96);
+  tile(bottom, 0, 258, 246, 96, PD.weatherSite);
   const rightX0 = npSnap(p.ox + 246 * p.s), rightX1 = npSnap(p.ox + 338 * p.s);
-  const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 256 * p.s));
-  zone(right, 246, 256, 92, 52, byKey.leverage?.url || setupUrl('leverage'));
+  const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 258 * p.s));
+  tile(right, 246, 258, 92, 50, PD.weatherSite);
   const yA = npSnap(p.oy + 308 * p.s), yB = npSnap(p.oy + 344 * p.s);
   const buttons = fixedRow(right, rightX1 - rightX0, yB - yA);
-  zone(buttons, 246, 308, 10, 36, null);
-  zone(buttons, 256, 308, 36, 36, PD.courtsSite);
-  zone(buttons, 292, 308, 36, 36, PD.seerrSite);
-  zone(buttons, 328, 308, 10, 36, null);
-  zone(right, 246, 344, 92, 10, null);
+  tile(buttons, 246, 308, 10, 36, null);
+  tile(buttons, 256, 308, 36, 36, PD.courtsSite);
+  tile(buttons, 292, 308, 36, 36, PD.seerrSite);
+  tile(buttons, 328, 308, 10, 36, null);
+  tile(right, 246, 344, 92, 10, null);
   return widget;
 }
 function buildWidget(cards, family) {

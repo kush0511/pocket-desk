@@ -37,7 +37,7 @@ Set **Parameter** in the installed widget's **Edit Widget** panel:
 
 Medium and large sections link separately. Small widgets have one tap target. Air quality is available on small and medium widgets only.
 
-A tap that no section link catches opens a chooser of every destination in Scriptable. To check which tap targets iOS honours on your phone, set a large widget's Parameter to `tapprobe` and tap each band; Scriptable names the one it received.
+The top-right corner shows when iOS last ran the widget and the build that drew it (for example `UPDATED 21:14 B6`). Diagnostics: Parameter `nolev` draws the large widget without loading leverage, and `tapprobe` shows bands built different ways so Scriptable can name the one a tap reached.
 
 ## Location and reliability
 

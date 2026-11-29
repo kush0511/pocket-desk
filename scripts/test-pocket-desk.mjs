@@ -143,8 +143,6 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
   };
 }
 function imageNodes(node, out = []) { if (node.kind === 'image') out.push(node); for (const child of node.children || []) imageNodes(child, out); return out; }
-// Night Platform draws everything into the widget background; zones are empty overlays.
-function sceneImages(widget) { return [...(widget.backgroundImage ? [{ kind: 'image', image: widget.backgroundImage }] : []), ...imageNodes(widget)]; }
 function settingsFiles(settings) { return new Map([['/docs/pocket-desk/settings.json', JSON.stringify(settings)]]); }
 function widgetText(rt) { return [...rt.texts.map((t) => t.text),...rt.drawnTexts.map((t) => t.text),...rt.pixelTexts].join(' | '); }
 function assertLayout(node, trail = 'widget') {
@@ -529,14 +527,8 @@ await test('Night Platform links every section and keeps Courts and Seerr icon-o
   const rt=runtime({files:settingsFiles({autoLocation:true})}); await rt.run();
   const zones=[]; const visit=(n)=>{if(n.url&&n!==rt.result)zones.push(n);(n.children||[]).forEach(visit);}; visit(rt.result);
   for(const site of ['sg-last-train-home','sora-rates','spy-valuation-bands','nea.gov.sg','courts.kushlu.com','seerr.kushlu.com']) assert.ok(zones.some((z)=>z.url.includes(site)),site);
-  // Links only catch taps on hit-testable content, so pictures stay outside them: the drawing is the
-  // widget background and every zone is an empty stack with a faint (invisible, but not clear) tint.
-  assert.ok(rt.result.backgroundImage?.commands.length>0,'The scene is drawn into the widget background');
-  for(const zone of zones) {
-    assert.ok(!zone.children.some((c)=>c.kind==='image'||c.kind==='text'),`${zone.url} zone holds no pictures or text`);
-    assert.ok(!zone.backgroundImage,`${zone.url} zone has no background picture`);
-    assert.ok(zone.backgroundColor.alpha>=0.01&&zone.backgroundColor.alpha<=0.02,`${zone.url} zone has a faint hit-testable tint`);
-  }
+  // iOS ignores taps on empty stacks: every link zone must hold its own drawn tile.
+  for(const zone of zones) { const img=zone.children.find((c)=>c.kind==='image'); assert.ok(img&&img.image.commands.length>0,`${zone.url} zone has visible content`); assert.equal(img.imageSize.width,zone.size.width); assert.equal(img.imageSize.height,zone.size.height); }
   const courts=zones.find((z)=>z.url.includes('courts')), seerr=zones.find((z)=>z.url.includes('seerr'));
   assert.ok(courts.size.width<40&&seerr.size.width<40,'Courts and Seerr are separate small icon targets');
   assert.doesNotMatch(widgetText(rt),/Courts|Seerr/i,'Link buttons carry icons only');
@@ -545,7 +537,7 @@ await test('Night Platform links every section and keeps Courts and Seerr icon-o
 await test('Night Platform states never invent a departure and highlight the current weather region', async () => {
   for(const [loc,region,title] of [[lakeside,'west','HOME TURF'],[{latitude:35.68,longitude:139.76},null,'WANDER MODE'],[farrer,'central',null]]) {
     const rt=runtime({location:loc,files:settingsFiles({autoLocation:true})}); const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions('large'));
-    const paths=sceneImages(rt.result).flatMap((n)=>n.image.commands).filter((c)=>c.type==='fillPath');
+    const paths=imageNodes(rt.result).flatMap((n)=>n.image.commands).filter((c)=>c.type==='fillPath');
     assert.equal(paths.length,region?2:1,'Hero card plus one inverted column only when the region is known');
     if(title) { assert.match(widgetText(rt),new RegExp(title)); assert.doesNotMatch(widgetText(rt),/BOARD BY/); }
     else assert.match(widgetText(rt),/BOARD BY/);
@@ -565,7 +557,7 @@ await test('Night Platform states never invent a departure and highlight the cur
 await test('Night Platform scales to every supported large size within its drawing', async () => {
   for(const [width,height] of [[320,568],[390,844],[440,956]]) {
     const rt=runtime({width,height,files:settingsFiles({autoLocation:true})}); const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions('large'));
-    const tiles=sceneImages(rt.result), total=tiles.reduce((n,t)=>n+t.image.commands.length,0);
+    const tiles=imageNodes(rt.result), total=tiles.reduce((n,t)=>n+t.image.commands.length,0);
     assert.ok(total<6000,'Pixel drawing stays within a sane command budget');
     for(const {image:{size,commands}} of tiles) for(const c of commands.filter((c)=>c.type==='fillRect')) assert.ok(c.rect.x>=-0.01&&c.rect.y>=-0.01&&c.rect.x+c.rect.width<=size.width+0.01&&c.rect.y+c.rect.height<=size.height+0.01,'Pixels stay inside their tile');
     captures.push({name:`night-platform-${width}`,dimension:api.widgetDimensions('large'),tree:rt.result});
