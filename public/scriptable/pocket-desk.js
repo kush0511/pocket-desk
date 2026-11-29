@@ -975,9 +975,9 @@ function npMarkets(p, sora, spx) {
   if (!sora || sora.unavailable) p.text('—', 22, 214, 2, NP.muted);
   else npChart(p, sora.series, 22, 206, 76, 48);
   const last = sora?.series?.[sora.series.length - 1];
-  [['O/N', 'value', NP.on, (x, y) => p.rect(x, y, 14, 4, NP.on)],
-   ['1M', 'm1', NP.m1, (x, y) => { p.rect(x, y, 4, 4, NP.m1); p.rect(x + 8, y, 4, 4, NP.m1); }],
-   ['3M', 'm3', NP.m3, (x, y) => { for (let k = 0; k < 4; k++) p.rect(x + k * 4, y, 2, 4, NP.m3); }]].forEach(([label, field, hex, swatch], i) => {
+  [['O/N', 'value', (x, y) => p.rect(x, y, 14, 4, NP.on)],
+   ['1M', 'm1', (x, y) => { p.rect(x, y, 4, 4, NP.m1); p.rect(x + 8, y, 4, 4, NP.m1); }],
+   ['3M', 'm3', (x, y) => { for (let k = 0; k < 4; k++) p.rect(x + k * 4, y, 2, 4, NP.m3); }]].forEach(([label, field, swatch], i) => {
     const rowY = 202 + i * 18;
     swatch(106, rowY + 7);
     p.text(label, 125, rowY + 5, 1, NP.ink, 1);

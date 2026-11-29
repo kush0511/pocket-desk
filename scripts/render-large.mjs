@@ -37,6 +37,7 @@ const files = new Map([['/docs/pocket-desk/settings.json', JSON.stringify({
   location: { latitude: 1.3443, longitude: 103.7209, checkedAt: NOW - 60000 },
 })]]);
 let result;
+const setResult = (widget) => { result = widget; };
 class Stack {
   constructor() { this.children = []; this.padding = [0, 0, 0, 0]; }
   addText(text) { const t = { kind: 'text', text, centerAlignText() {} }; this.children.push(t); return t; }
@@ -47,7 +48,7 @@ class Stack {
   layoutVertically() { this.axis = 'v'; } layoutHorizontally() { this.axis = 'h'; }
   centerAlignContent() {} bottomAlignContent() {}
 }
-class ListWidget extends Stack { constructor() { super(); this.axis = 'v'; } async presentLarge() { result = this; } }
+class ListWidget extends Stack { constructor() { super(); this.axis = 'v'; } async presentLarge() { setResult(this); } }
 class Request {
   constructor(url) { this.url = url; this.response = { statusCode: 200 }; }
   async value() { const k = Object.keys(fixtures).find((key) => this.url.includes(key)); if (!k) throw new Error(`Unmocked ${this.url}`); return structuredClone(fixtures[k]); }
