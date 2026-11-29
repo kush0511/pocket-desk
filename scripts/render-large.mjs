@@ -79,25 +79,32 @@ const env = {
 };
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 await new AsyncFunction(...Object.keys(env), source)(...Object.values(env));
-const image = result.backgroundImage, size = image.size;
+// Lay out the stack tree (fixed sizes only) and paint each image tile at its position.
+const size = { width, height: 0 };
+const [W, H] = (() => { const d = { '390x844': [338, 354], '430x932': [364, 382], '320x568': [292, 311], '440x956': [374, 394] }; return d[`${width}x${height}`] || [338, 354]; })();
+size.width = W; size.height = H;
 const fill = (c) => `#${c.hex}`;
-let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" shape-rendering="crispEdges"><defs><clipPath id="w"><rect width="${size.width}" height="${size.height}" rx="22"/></clipPath></defs><g clip-path="url(#w)">`;
-for (const [kind, shape, c] of image.cmds) {
-  if (kind === 'rect') svg += `<rect x="${shape.x}" y="${shape.y}" width="${shape.width}" height="${shape.height}" fill="${fill(c)}"/>`;
-  else if (kind === 'path') for (const { rect, rx } of shape.cmds) svg += `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="${rx}" fill="${fill(c)}"/>`;
-}
-if (process.argv.includes('--zones')) {
-  const walk = (node, x, y) => {
-    const [t, , , l] = node.padding || [0, 0, 0, 0]; let cx = x + l, cy = y + t;
-    for (const child of node.children || []) {
-      const w = child.size?.width ?? child.length ?? 0, h = child.size?.height ?? child.length ?? 0;
-      if (child.url) svg += `<rect x="${cx}" y="${cy}" width="${w}" height="${h}" fill="none" stroke="#ff00aa" stroke-dasharray="3 2"/>`;
-      if (child.children) walk(child, cx, cy);
-      if (node.axis === 'h') cx += w; else cy += h;
-    }
-  };
-  walk(result, 0, 0);
-}
+let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges"><defs><clipPath id="w${W}"><rect width="${W}" height="${H}" rx="22"/></clipPath></defs><g clip-path="url(#w${W})"><rect width="${W}" height="${H}" fill="${fill(result.backgroundColor)}"/>`;
+let commands = 0; const zones = [];
+const paint = (image, x, y) => {
+  for (const [kind, shape, c] of image.cmds) {
+    commands++;
+    if (kind === 'rect') svg += `<rect x="${x + shape.x}" y="${y + shape.y}" width="${shape.width}" height="${shape.height}" fill="${fill(c)}"/>`;
+    else if (kind === 'path') for (const { rect, rx } of shape.cmds) svg += `<svg x="${x}" y="${y}" width="${image.size.width}" height="${image.size.height}" overflow="hidden"><rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="${rx}" fill="${fill(c)}"/></svg>`;
+  }
+};
+const walk = (node, x, y) => {
+  const [t, l] = node.padding || [0, 0]; let cx = x + l, cy = y + t;
+  for (const child of node.children || []) {
+    if (child.kind === 'image') { paint(child.image, cx, cy); continue; }
+    const w = child.size?.width ?? 0, h = child.size?.height ?? 0;
+    if (child.url) zones.push([cx, cy, w, h]);
+    walk(child, cx, cy);
+    if (node.axis === 'h') cx += w; else cy += h;
+  }
+};
+walk(result, 0, 0);
+if (process.argv.includes('--zones')) for (const [x, y, w, h] of zones) svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#ff00aa" stroke-dasharray="3 2"/>`;
 svg += '</g></svg>';
 writeFileSync(out, svg);
-console.log(`wrote ${out} (${size.width}×${size.height}, ${image.cmds.length} draw commands)`);
+console.log(`wrote ${out} (${size.width}×${size.height}, ${commands} draw commands, ${zones.length} tap zones)`);

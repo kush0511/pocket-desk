@@ -846,21 +846,16 @@ function npTextWidth(text, scale = 1, gap = 1) {
   const chars = [...String(text)];
   return chars.reduce((sum, ch) => sum + npGlyph(ch).width * scale, 0) + Math.max(0, chars.length - 1) * gap * scale;
 }
+// The scene is recorded once in design units, then replayed into one image per
+// tap zone (npTile). Each zone's stack then has real image content, which iOS
+// requires for a stack's url to receive taps; empty overlay stacks never do.
+const npSnap = (v) => Math.round(v * 3) / 3; // @3x device pixels keep pixel art crisp
 function npPainter(dimension) {
-  const ctx = canvas(dimension.width, dimension.height);
   const s = Math.min(dimension.width / 338, dimension.height / 354);
   const ox = (dimension.width - 338 * s) / 2, oy = (dimension.height - 354 * s) / 2;
-  const snap = (v) => Math.round(v * 3) / 3; // @3x device pixels keep pixel art crisp
-  const rect = (x, y, w, h, hex) => {
-    const x0 = snap(ox + x * s), y0 = snap(oy + y * s), x1 = snap(ox + (x + w) * s), y1 = snap(oy + (y + h) * s);
-    if (x1 <= x0 || y1 <= y0) return;
-    ctx.setFillColor(color(hex)); ctx.fillRect(new Rect(x0, y0, x1 - x0, y1 - y0));
-  };
-  const round = (x, y, w, h, r, hex) => {
-    const path = new Path();
-    path.addRoundedRect(new Rect(ox + x * s, oy + y * s, w * s, h * s), r * s, r * s);
-    ctx.addPath(path); ctx.setFillColor(color(hex)); ctx.fillPath();
-  };
+  const ops = [];
+  const rect = (x, y, w, h, hex) => { if (w > 0 && h > 0) ops.push({ kind: 'rect', x, y, w, h, hex }); };
+  const round = (x, y, w, h, r, hex) => ops.push({ kind: 'round', x, y, w, h, r, hex });
   const sprite = (name, x, y, invert = false) => {
     for (const part of NP_SPRITES[name].d.split(';')) {
       const [px, py, pw, ph, hex] = part.split(',');
@@ -888,7 +883,30 @@ function npPainter(dimension) {
     }
     return width;
   };
-  return { ctx, s, ox, oy, rect, round, sprite, text };
+  return { s, ox, oy, ops, rect, round, sprite, text };
+}
+// Replays the recorded scene into one image covering design rect (zx, zy, zw, zh).
+// Edges are snapped to the same @3x grid as the pixels, so adjacent tiles meet exactly.
+function npTile(p, zx, zy, zw, zh) {
+  const X0 = npSnap(p.ox + zx * p.s), Y0 = npSnap(p.oy + zy * p.s);
+  const X1 = npSnap(p.ox + (zx + zw) * p.s), Y1 = npSnap(p.oy + (zy + zh) * p.s);
+  const ctx = canvas(X1 - X0, Y1 - Y0);
+  for (const op of p.ops) {
+    const x0 = npSnap(p.ox + op.x * p.s), y0 = npSnap(p.oy + op.y * p.s);
+    const x1 = npSnap(p.ox + (op.x + op.w) * p.s), y1 = npSnap(p.oy + (op.y + op.h) * p.s);
+    if (x1 <= X0 || x0 >= X1 || y1 <= Y0 || y0 >= Y1) continue; // outside this tile
+    ctx.setFillColor(color(op.hex));
+    if (op.kind === 'rect') {
+      const cx0 = Math.max(x0, X0), cy0 = Math.max(y0, Y0), cx1 = Math.min(x1, X1), cy1 = Math.min(y1, Y1);
+      ctx.fillRect(new Rect(cx0 - X0, cy0 - Y0, cx1 - cx0, cy1 - cy0));
+    } else {
+      // Rounded shapes may extend past the tile edge; DrawContext clips them.
+      const path = new Path();
+      path.addRoundedRect(new Rect(p.ox + op.x * p.s - X0, p.oy + op.y * p.s - Y0, op.w * p.s, op.h * p.s), op.r * p.s, op.r * p.s);
+      ctx.addPath(path); ctx.fillPath();
+    }
+  }
+  return { image: ctx.getImage(), width: X1 - X0, height: Y1 - Y0 };
 }
 // Repeating 8×8 dither tile (2×2 dots) across a band.
 function npDither(p, x, y, w, h, dots, hex) {
@@ -1019,28 +1037,41 @@ function npWeather(p, weather) {
 function buildNightPlatform(widget, cards, dimension) {
   const byKey = Object.fromEntries(cards.map((c) => [c.key, c]));
   const p = npPainter(dimension);
-  p.rect(-20, -20, 378, 394, NP.paper);
+  p.rect(0, 0, 338, 354, NP.paper);
   npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
   npMarkets(p, byKey.sora, byKey.spx);
   npWeather(p, byKey.weather);
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
-  widget.backgroundImage = p.ctx.getImage();
   widget.backgroundColor = color(NP.paper);
   widget.url = byKey.train?.url || PD.trainSite;
-  // Invisible tap zones laid over the drawing (design units × scale).
-  const S = (v) => v * p.s;
-  widget.setPadding(p.oy, p.ox, p.oy, p.ox);
-  const zone = (parent, width, height, url) => { const z = column(parent, S(width), S(height)); if (url) z.url = url; return z; };
-  const top = fixedRow(widget, S(338), S(178)); zone(top, 338, 178, byKey.train?.url || PD.trainSite);
-  const middle = fixedRow(widget, S(338), S(80));
-  zone(middle, 232, 80, byKey.sora?.url || PD.soraSite); zone(middle, 106, 80, byKey.spx?.url || PD.spxSite);
-  const bottom = fixedRow(widget, S(338), S(96));
-  zone(bottom, 246, 96, PD.weatherSite);
-  const links = column(bottom, S(92), S(96)); links.addSpacer(S(50));
-  const buttons = fixedRow(links, S(92), S(36));
-  zone(buttons, 10, 36, null); zone(buttons, 36, 36, PD.courtsSite); zone(buttons, 36, 36, PD.seerrSite); zone(buttons, 10, 36, null);
-  links.addSpacer(S(10));
+  const top = npSnap(p.oy), left = npSnap(p.ox);
+  widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
+  // Each tap zone holds its own slice of the drawing (design units).
+  const tile = (parent, zx, zy, zw, zh, url) => {
+    const t = npTile(p, zx, zy, zw, zh), stack = column(parent, t.width, t.height);
+    if (url) stack.url = url;
+    addGraphic(stack, t.image, t.width, t.height);
+    return t;
+  };
+  const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
+  tile(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
+  const markets = row(178, 80);
+  // The SORA/SPY boundary sits clear of both the rates column and the 19.22× figure.
+  tile(markets, 0, 178, 214, 80, byKey.sora?.url || PD.soraSite);
+  tile(markets, 214, 178, 124, 80, byKey.spx?.url || PD.spxSite);
+  const bottom = row(258, 96);
+  tile(bottom, 0, 258, 246, 96, PD.weatherSite);
+  const rightX0 = npSnap(p.ox + 246 * p.s), rightX1 = npSnap(p.ox + 338 * p.s);
+  const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 258 * p.s));
+  tile(right, 246, 258, 92, 50, PD.weatherSite);
+  const yA = npSnap(p.oy + 308 * p.s), yB = npSnap(p.oy + 344 * p.s);
+  const buttons = fixedRow(right, rightX1 - rightX0, yB - yA);
+  tile(buttons, 246, 308, 10, 36, null);
+  tile(buttons, 256, 308, 36, 36, PD.courtsSite);
+  tile(buttons, 292, 308, 36, 36, PD.seerrSite);
+  tile(buttons, 328, 308, 10, 36, null);
+  tile(right, 246, 344, 92, 10, null);
   return widget;
 }
 function buildWidget(cards, family) {
