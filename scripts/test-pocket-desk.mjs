@@ -219,7 +219,7 @@ await test('CSV BOM, quotes, dates, sorting, duplicate rows and malformed payloa
 });
 await test('Widget parameters select supported cards without private values or arbitrary URLs', async () => {
   const api = await runtime().api();
-  assert.deepEqual(api.chosenCards('large', 'air'), ['train','sora','spx','weather']);
+  assert.deepEqual(api.chosenCards('large', 'air'), ['train','sora','spx','weather','leverage']);
   assert.deepEqual(api.chosenCards('medium','local'), ['train','air']);
   assert.deepEqual(api.chosenCards('medium','sora,air'), ['sora','air']);
   assert.deepEqual(api.chosenCards('small','https://example.com'), ['sora']);

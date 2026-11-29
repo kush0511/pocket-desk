@@ -13,9 +13,10 @@ const NEA_SITE = "https://www.nea.gov.sg/weather";
 // Tap zones in the widget's 338×354 design grid; they mirror buildNightPlatform() in the script.
 const zones = [
   { id: "train", label: "Last train home", href: TRAIN_SITE, host: "sg-last-train-home", rects: [[0, 0, 338, 178]] },
-  { id: "sora", label: "SORA rates", href: SOURCES.sora.site, host: "sora-rates", rects: [[0, 178, 214, 80]] },
-  { id: "spx", label: "SPY forward P/E", href: SOURCES.spx.site, host: "spy-valuation-bands", rects: [[214, 178, 124, 80]] },
-  { id: "weather", label: "NEA 24-hour forecast", href: NEA_SITE, host: "nea.gov.sg/weather", rects: [[0, 258, 246, 96], [246, 258, 92, 50]] },
+  { id: "sora", label: "SORA rates", href: SOURCES.sora.site, host: "sora-rates", rects: [[0, 178, 214, 78]] },
+  { id: "spx", label: "SPY forward P/E", href: SOURCES.spx.site, host: "spy-valuation-bands", rects: [[214, 178, 124, 78]] },
+  { id: "weather", label: "NEA 24-hour forecast", href: NEA_SITE, host: "nea.gov.sg/weather", rects: [[0, 256, 246, 98]] },
+  { id: "leverage", label: "Portfolio leverage", href: "#leverage", host: "leverage setup in Scriptable", rects: [[246, 256, 92, 52]] },
   { id: "courts", label: "Tennis courts", href: "https://courts.kushlu.com/", host: "courts.kushlu.com", rects: [[256, 308, 36, 36]] },
   { id: "seerr", label: "Movies on Seerr", href: "https://seerr.kushlu.com/", host: "seerr.kushlu.com", rects: [[292, 308, 36, 36]] },
 ] as const;
@@ -57,6 +58,7 @@ function TapZones({ prefix }: { prefix: string }) {
 
 export default async function Home() {
   const code = await readFile(path.join(process.cwd(), "public", "scriptable", "pocket-desk.js"), "utf8");
+  const leverageCode = await readFile(path.join(process.cwd(), "public", "scriptable", "pocket-desk-leverage.js"), "utf8");
 
   return (
     <>
@@ -166,6 +168,14 @@ export default async function Home() {
               <summary>View the script <ChevronDown /></summary>
               <pre tabIndex={0} aria-label="Pocket Desk script source"><code>{code}</code></pre>
             </details>
+          </div>
+          <div className="download-panel" id="leverage">
+            <div className="download-head">
+              <span className="script-icon"><Code2 /></span>
+              <div><h3>pocket-desk-leverage.js</h3><p>Optional · IBKR leverage module · name the script <strong>pocket-desk-leverage</strong></p></div>
+            </div>
+            <InstallActions code={leverageCode} downloadUrl={`${BASE}/scriptable/pocket-desk-leverage.js`} fileName="pocket-desk-leverage.js"
+              copyLabel="Copy leverage module" note="Paste into a new script named pocket-desk-leverage, then run Pocket Desk → Set up portfolio leverage." />
           </div>
           <div className="notes">
             <p><MapPin /><span><strong>Location stays on your phone.</strong> Nearest MRT and your weather region are worked out in Scriptable. This website never asks for your location.</span></p>

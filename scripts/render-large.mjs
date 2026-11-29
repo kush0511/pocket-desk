@@ -66,6 +66,9 @@ class DrawContext {
 const env = {
   ListWidget, Request, Rect, Path, DrawContext, Point: class { constructor(x, y) { this.x = x; this.y = y; } },
   Alert: class {}, Safari: {}, Timer: { schedule: () => ({ invalidate() {} }) },
+  // Sample leverage: the real module needs IBKR, so the preview gets a fixed summary.
+  importModule: () => ({ createLeverage: () => ({ load: async () => ({ points: [], summary: {
+    asOf: '2026-11-27', gross: 1.84, net: 1.84, estimated: false, range1y: { min: 1.40, max: 1.87, days: 257 } } }) }) }),
   FileManager: { local: () => ({ documentsDirectory: () => '/docs', joinPath: (a, b) => `${a}/${b}`, fileExists: (p) => files.has(p), createDirectory: (p) => files.set(p, ''), readString: (p) => files.get(p), writeString: (p, s) => files.set(p, s) }) },
   Font: new Proxy({}, { get: () => (size) => ({ size }) }),
   Color: function Color(hex, alpha = 1) { this.hex = hex; this.alpha = alpha; },

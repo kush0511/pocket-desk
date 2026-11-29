@@ -17,6 +17,7 @@ const LEV_RETRY_AFTER = LEV_HOUR;
 // IBKR keeps a generated statement available for a while; reuse its reference code.
 const LEV_PENDING_TTL = 30 * 60000;
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- exported by the bundle (module.exports)
 function createLeverage(env = {}) {
   const KC = env.Keychain || Keychain;
   const Req = env.Request || Request;

@@ -324,6 +324,24 @@ function periodShort(period) {
   const hour = Number(new Date(period.start + 8 * PD.hour).toISOString().slice(11, 13));
   return hour >= 18 || hour < 6 ? 'NIGHT' : hour < 12 ? 'MORN' : 'AFT';
 }
+// Portfolio leverage: computed on this phone from IBKR Flex Queries by the
+// pocket-desk-leverage module (same Scriptable folder). Only ratios are stored.
+async function leverageCard() {
+  const base = { key: 'leverage', url: setupUrl('leverage') };
+  try {
+    const lev = importModule('pocket-desk-leverage').createLeverage();
+    const out = await lev.load({ polls: config.runsInWidget ? 3 : 10 });
+    if (out.setup) return { ...base, unavailable: true, setup: true };
+    const s = out.summary;
+    if (!s) return { ...base, unavailable: true, pending: out.pending };
+    return { ...base, value: { gross: s.gross, asOf: s.asOf, estimated: s.estimated, min: s.range1y.min, max: s.range1y.max, days: s.range1y.days },
+      warning: isoAge(s.asOf) > 4 || !!out.lastError };
+  } catch { return { ...base, unavailable: true }; }
+}
+async function setupLeverage() {
+  try { await importModule('pocket-desk-leverage').createLeverage().setup(); }
+  catch (e) { await alertMessage('Leverage module missing', 'In Scriptable, add a script named pocket-desk-leverage with the leverage module from the Pocket Desk site. ' + String(e && e.message || e)); }
+}
 async function weatherCard(locationResult) {
   try {
     const result = await loadWeather();
@@ -463,7 +481,7 @@ function chosenCards(family, parameter) {
   const p = String(parameter || '').trim().toLowerCase();
   const keys = ['sora', 'spx', 'train', 'air'];
   // Large is the Night Platform: train, rates, valuation and the NEA forecast (no AQI).
-  if (family === 'large' || family === 'extraLarge') return ['train', 'sora', 'spx', 'weather'];
+  if (family === 'large' || family === 'extraLarge') return ['train', 'sora', 'spx', 'weather', 'leverage'];
   if (family === 'small' || family.startsWith('accessory')) return [keys.includes(p) ? p : 'sora'];
   if (p === 'local') return ['train', 'air'];
   const chosen = [...new Set(p.split(',').map((x) => x.trim()).filter((x) => keys.includes(x)))];
@@ -1022,7 +1040,6 @@ function npWeather(p, weather) {
   if (current >= 0) p.round(cellX(current), 263, 30, 82, 3, NP.ink);
   regions.forEach((region, i) => p.text(region[0].toUpperCase(), cellX(i) + 15, 270, 1, i === current ? NP.paper : NP.ink, 1, 'center'));
   const value = weather?.value, periods = value?.periods || [];
-  if (finite(value?.low) && finite(value?.high)) p.text(`${Math.round(value.low)}-${Math.round(value.high)}°`, 316, 270, 1, NP.ink, 1, 'right');
   [0, 1, 2].forEach((r) => {
     const period = periods[r];
     p.text(period ? periodShort(period) : ['AFT', 'NIGHT', 'MORN'][r], 22, rowY(r) + 7, 1, NP.ink, 2);
@@ -1034,6 +1051,26 @@ function npWeather(p, weather) {
     });
   });
 }
+function npLeverage(p, card) {
+  p.text('LEVERAGE', 316, 257, 1, NP.ink, 2, 'right');
+  const v = card && !card.unavailable ? card.value : null;
+  const bx = 252, by = 294, track = (hex) => { for (let tx = 0; tx < 64; tx += 4) { p.rect(bx + tx, by + 2, 2, 2, hex); p.rect(bx + tx + 2, by + 4, 2, 2, hex); } };
+  if (!v || !finite(v.gross)) {
+    if (card?.setup || card?.pending) p.text(card.setup ? 'SET UP' : 'WAIT', 316, 272, 2, NP.muted, 1, 'right');
+    else p.text('—', 316, 268, 3, NP.muted, 1, 'right');
+    track(NP.grey);
+    return;
+  }
+  // Like SPY PE: an old or estimated figure stays visible but muted.
+  const hex = card.warning || v.estimated ? NP.muted : NP.ink;
+  const xw = p.text('×', 316, 275, 2, hex, 1, 'right');
+  p.text(v.gross.toFixed(2), 316 - xw - 4, 268, 3, hex, 1, 'right');
+  track(NP.ink);
+  const span = v.max - v.min;
+  const pos = span > 0 ? Math.max(0, Math.min(61, Math.round(((v.gross - v.min) / span) * 61))) : 30;
+  p.rect(bx + pos, by, 3, 8, hex);
+  p.text(v.min.toFixed(2), bx - 3, by + 1, 1, NP.muted, 1, 'right');
+}
 function buildNightPlatform(widget, cards, dimension) {
   const byKey = Object.fromEntries(cards.map((c) => [c.key, c]));
   const p = npPainter(dimension);
@@ -1041,6 +1078,7 @@ function buildNightPlatform(widget, cards, dimension) {
   npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
   npMarkets(p, byKey.sora, byKey.spx);
   npWeather(p, byKey.weather);
+  npLeverage(p, byKey.leverage);
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
   widget.backgroundColor = color(NP.paper);
@@ -1056,15 +1094,15 @@ function buildNightPlatform(widget, cards, dimension) {
   };
   const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
   tile(row(0, 178), 0, 0, 338, 178, byKey.train?.url || PD.trainSite);
-  const markets = row(178, 80);
+  const markets = row(178, 78);
   // The SORA/SPY boundary sits clear of both the rates column and the 19.22× figure.
-  tile(markets, 0, 178, 214, 80, byKey.sora?.url || PD.soraSite);
-  tile(markets, 214, 178, 124, 80, byKey.spx?.url || PD.spxSite);
-  const bottom = row(258, 96);
-  tile(bottom, 0, 258, 246, 96, PD.weatherSite);
+  tile(markets, 0, 178, 214, 78, byKey.sora?.url || PD.soraSite);
+  tile(markets, 214, 178, 124, 78, byKey.spx?.url || PD.spxSite);
+  const bottom = row(256, 98);
+  tile(bottom, 0, 256, 246, 98, PD.weatherSite);
   const rightX0 = npSnap(p.ox + 246 * p.s), rightX1 = npSnap(p.ox + 338 * p.s);
-  const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 258 * p.s));
-  tile(right, 246, 258, 92, 50, PD.weatherSite);
+  const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 256 * p.s));
+  tile(right, 246, 256, 92, 52, byKey.leverage?.url || setupUrl('leverage'));
   const yA = npSnap(p.oy + 308 * p.s), yB = npSnap(p.oy + 344 * p.s);
   const buttons = fixedRow(right, rightX1 - rightX0, yB - yA);
   tile(buttons, 246, 308, 10, 36, null);
@@ -1173,7 +1211,7 @@ async function setupAir(settings) {
 }
 async function menu(settings) {
   const a = new Alert(); a.title = 'Pocket Desk'; a.message = 'NIGHT SHIFT. Your rates, market dial, homebound ticket and air signal. Local setup; source dates on every snapshot.';
-  ['Preview large', 'Preview medium', 'Preview small', 'Set up last train', 'Set up air quality', 'Location & data notes', 'Turn off automatic location'].forEach((x) => a.addAction(x));
+  ['Preview large', 'Preview medium', 'Preview small', 'Set up last train', 'Set up air quality', 'Location & data notes', 'Turn off automatic location', 'Set up portfolio leverage'].forEach((x) => a.addAction(x));
   a.addCancelAction('Done');
   const choice = await a.presentSheet();
   if (choice < 0) return null;
@@ -1182,6 +1220,7 @@ async function menu(settings) {
   if (choice === 4) await setupAir(settings);
   if (choice === 5) await alertMessage('Snapshot, not a live feed', 'iOS decides refresh timing. Each card shows its own data time. Automatic location may fall back to a saved fix for up to 6 hours, clearly marked. MRT is selected by straight-line distance to a mapped exit; walking access can differ. Home turf means within 800 m of your nearest home MRT, not your exact home. Wander mode starts over 75 km from approximate Singapore centre (1.3521, 103.8198); the on-device great-circle distance is not a border or country check. Station exits: LTA / data.gov.sg, Singapore Open Data Licence: https://data.gov.sg/open-data-licence. Last-train tables older than 45 days are flagged; after 180 days no time is shown. Check operator notices. AQI is CAMS model data via Open-Meteo, with an approximate location sent only after you allow it. Small widgets have one tap target.');
   if (choice === 6) { settings.autoLocation = false; settings.location = null; saveSettings(settings); }
+  if (choice === 7) await setupLeverage();
   return 'large';
 }
 async function run() {
@@ -1191,6 +1230,7 @@ async function run() {
     const action = args.queryParameters?.setup;
     if (action === 'train') { await setupTrain(settings); family = 'large'; }
     else if (action === 'air') { await setupAir(settings); family = 'large'; }
+    else if (action === 'leverage') { await setupLeverage(); family = 'large'; }
     else family = await menu(settings);
     if (!family) { Script.complete(); return; }
   }
@@ -1210,6 +1250,7 @@ async function run() {
     },
     air: async () => airCard(settings, await locationPromise),
     weather: async () => weatherCard(await locationPromise),
+    leverage: leverageCard,
   };
   const cards = await Promise.all(keys.map((key) => loaders[key]()));
   const widget = buildWidget(cards, family);

@@ -41,7 +41,7 @@ export function scriptableEnv({ flex = [], yahoo = {}, keychain = {}, dir = mkdt
 
 /** Loads the bundled module the way Scriptable's importModule does. */
 export function loadModule(env) {
-  const module = { exports: {} };
-  new Function("module", ...Object.keys(env), readFileSync(MODULE_PATH, "utf8"))(module, ...Object.values(env));
-  return module.exports;
+  const scriptModule = { exports: {} };
+  new Function("module", ...Object.keys(env), readFileSync(MODULE_PATH, "utf8"))(scriptModule, ...Object.values(env));
+  return scriptModule.exports;
 }
