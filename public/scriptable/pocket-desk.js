@@ -276,6 +276,9 @@ function resolveStation(input, stations) {
 function setupUrl(section = '') {
   return 'scriptable:///run?scriptName=' + encodeURIComponent(Script.name()) + (section ? '&setup=' + encodeURIComponent(section) : '');
 }
+function runUrl(params) {
+  return 'scriptable:///run?scriptName=' + encodeURIComponent(Script.name()) + '&' + params;
+}
 function mapsUrl(station = 'Lakeside') {
   return 'https://maps.apple.com/?daddr=' + encodeURIComponent(station + ' MRT Station, Singapore') + '&dirflg=r';
 }
@@ -1082,7 +1085,9 @@ function buildNightPlatform(widget, cards, dimension) {
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
   widget.backgroundColor = color(NP.paper);
-  widget.url = byKey.train?.url || PD.trainSite;
+  // A tap that no section link catches opens a chooser in Scriptable instead of
+  // silently going to the train card's link (Maps when you're at home).
+  widget.url = runUrl('open=menu');
   const top = npSnap(p.oy), left = npSnap(p.ox);
   widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
   // Each tap zone holds its own slice of the drawing (design units).
@@ -1223,10 +1228,54 @@ async function menu(settings) {
   if (choice === 7) await setupLeverage();
   return 'large';
 }
+// Every Night Platform destination, for taps that land on the widget as a whole.
+async function openMenu(settings) {
+  let home = 'Lakeside';
+  try { home = resolveStation(settings.destination, (await loadTrainData()).value.stations)?.name || home; } catch { /* default public station */ }
+  const items = [
+    ['Last train planner', PD.trainSite], ['Directions home (Maps)', mapsUrl(home)], ['SORA rates', PD.soraSite],
+    ['SPY P/E bands', PD.spxSite], ['NEA forecast', PD.weatherSite], ['Portfolio leverage', null],
+    ['Courts', PD.courtsSite], ['Seerr', PD.seerrSite],
+  ];
+  const a = new Alert(); a.title = 'Open';
+  items.forEach(([label]) => a.addAction(label)); a.addCancelAction('Cancel');
+  const choice = await a.presentSheet();
+  if (choice < 0) return;
+  if (items[choice][1]) Safari.open(items[choice][1]); else await setupLeverage();
+}
+// Diagnostic: set the large widget's Parameter to "tapprobe" and tap each band.
+// Each band is a different way of making a tap target; the alert names the one iOS delivered.
+function tapProbeWidget() {
+  const w = new ListWidget(); w.backgroundColor = color(NP.paper); w.setPadding(8, 8, 8, 8);
+  w.url = runUrl('tapped=' + encodeURIComponent('WHOLE WIDGET (no band link worked)'));
+  const W = 300, H = 56;
+  const swatch = (hex) => { const c = canvas(W, H); c.setFillColor(color(hex)); c.fillRect(new Rect(0, 0, W, H)); return c.getImage(); };
+  const band = (name, build) => {
+    const st = w.addStack(); st.size = new Size(W, H); st.url = runUrl('tapped=' + encodeURIComponent(name));
+    build(st); w.addSpacer(6);
+  };
+  const label = (st, t) => { const x = st.addText(t); x.font = Font.boldSystemFont(14); x.textColor = color(NP.ink); };
+  band('A: text in a coloured stack', (st) => { st.backgroundColor = color('C5F277'); st.setPadding(0, 10, 0, 0); label(st, 'A  text in coloured stack'); st.addSpacer(); });
+  band('B: image only (current widget)', (st) => { const i = st.addImage(swatch('A4CFFF')); i.imageSize = new Size(W, H); });
+  band('C: background image + text', (st) => { st.backgroundImage = swatch('FFB45B'); st.setPadding(0, 10, 0, 0); label(st, 'C  background image + text'); st.addSpacer(); });
+  band('D: background image, no content', (st) => { st.backgroundImage = swatch('82E8CB'); st.addSpacer(); });
+  band('E: empty coloured stack', (st) => { st.backgroundColor = color('D9A6E8'); st.addSpacer(); });
+  const note = w.addText('Tap each band (B, D, E have no text). Outside the bands = whole widget.');
+  note.font = Font.systemFont(10); note.textColor = color(NP.ink);
+  return w;
+}
 async function run() {
   const settings = readSettings();
   let family = config.widgetFamily || 'large';
+  if (config.runsInWidget && String(args.widgetParameter || '').trim().toLowerCase() === 'tapprobe') {
+    Script.setWidget(tapProbeWidget()); Script.complete(); return;
+  }
   if (!config.runsInWidget && !config.runsInAccessoryWidget) {
+    if (args.queryParameters?.tapped) {
+      await alertMessage('Tap received', args.queryParameters.tapped + '\n\niOS ' + Device.systemVersion() + ' · ' + Device.model());
+      Script.complete(); return;
+    }
+    if (args.queryParameters?.open === 'menu') { await openMenu(settings); Script.complete(); return; }
     const action = args.queryParameters?.setup;
     if (action === 'train') { await setupTrain(settings); family = 'large'; }
     else if (action === 'air') { await setupAir(settings); family = 'large'; }
