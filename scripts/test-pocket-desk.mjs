@@ -34,10 +34,11 @@ const fixtures = {
   'public-holidays.json': holidays,
   'sg-station-coordinates.json': coordinates,
   'air-quality?': { current: { us_aqi: 42, pm2_5: 8.4, time: (NOW - 15 * 60000) / 1000 } },
+  'twenty-four-hr-forecast': json(resolve(root, 'scripts/fixtures/nea-24h.json')),
 };
 
 function runtime({ family = 'large', parameter = '', width = 390, height = 844, files = new Map(), offline = false, failure = '', location = farrer, locationError = false, app = false, choices = [], fixtureOverrides = {}, mockTime = NOW, timezoneOffset = 0 } = {}) {
-  const requests = [], texts = [], drawnTexts = [], alerts = []; let result, locationCalls = 0, completed = false;
+  const requests = [], texts = [], drawnTexts = [], alerts = [], pixelTexts = []; let result, locationCalls = 0, completed = false;
   const settingsPath = '/docs/pocket-desk/settings.json';
   class Stack {
     constructor(kind = 'stack') { this.kind = kind; this.children = []; this.axis = 'horizontal'; this.padding = [0, 0, 0, 0]; }
@@ -86,6 +87,7 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
     move(point) { this.commands.push({ type: 'move', ...point }); }
     addLine(point) { this.commands.push({ type: 'line', ...point }); }
     closeSubpath() { this.commands.push({ type: 'close' }); }
+    addRoundedRect(rect, cornerWidth, cornerHeight) { assert.ok(cornerWidth >= 0 && cornerHeight >= 0); this.commands.push({ type: 'roundedRect', rect, cornerWidth, cornerHeight }); }
   }
   class DrawContext {
     constructor() { this.commands = []; this.lineWidth = 1; }
@@ -108,7 +110,7 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
     getImage() { assert.ok(this.respectScreenScale, 'Graphics must use Retina screen scale'); return { kind: 'drawing', size: this.size, commands: this.commands }; }
   }
   const env = {
-    ListWidget, Request, Alert, Point, Rect, Path, DrawContext,
+    ListWidget, Request, Alert, Point, Rect, Path, DrawContext, NP_TRACE: pixelTexts,
     FileManager: { local: () => ({ documentsDirectory: () => '/docs', joinPath: (a, b) => `${a}/${b}`, fileExists: (p) => files.has(p), createDirectory: (p) => files.set(p, ''), readString: (p) => files.get(p), writeString: (p, s) => files.set(p, s) }) },
     Font: new Proxy({}, { get: (_, name) => (size) => ({ name, size }) }),
     Color: function Color(hex, alpha = 1) { assert.ok(/^[a-fA-F0-9]{6}$/.test(hex)); assert.ok(alpha >= 0 && alpha <= 1); this.hex = hex; this.alpha = alpha; },
@@ -131,17 +133,17 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
     },
   };
   return {
-    env, files, requests, texts, drawnTexts, alerts, settingsPath,
+    env, files, requests, texts, drawnTexts, alerts, pixelTexts, settingsPath,
     get result() { return result; }, get locationCalls() { return locationCalls; }, get completed() { return completed; },
     async run() { await new AsyncFunction(...Object.keys(env), source)(...Object.values(env)); return result; },
     async api() {
-      const exports = 'return { parseSpxQuote,validSpxQuote,loadSpxQuote,validIso,parseSora,validSpxRows,distanceKm,travelCard,nearestStation,singaporeServiceDate,makeTrainEngine,chosenCards,widgetDimensions,readSettings,trainCard,airCard,soraCard,spxCard,currentLocation,cached,buildWidget,loadAir,setupAir,chartGeometry,largeLayout,peDial,airDial,routeRail };';
+      const exports = 'return { parseSpxQuote,validSpxQuote,loadSpxQuote,validIso,parseSora,validSpxRows,distanceKm,travelCard,nearestStation,singaporeServiceDate,makeTrainEngine,chosenCards,widgetDimensions,readSettings,trainCard,airCard,soraCard,spxCard,currentLocation,cached,buildWidget,loadAir,setupAir,chartGeometry,largeLayout,peDial,airDial,routeRail,weatherKind,weatherRegion,parseWeather,npTextWidth,minuteText };';
       return new AsyncFunction(...Object.keys(env), source.replace(/await run\(\);\s*$/, exports))(...Object.values(env));
     },
   };
 }
 function settingsFiles(settings) { return new Map([['/docs/pocket-desk/settings.json', JSON.stringify(settings)]]); }
-function widgetText(rt) { return [...rt.texts,...rt.drawnTexts].map((t) => t.text).join(' | '); }
+function widgetText(rt) { return [...rt.texts.map((t) => t.text),...rt.drawnTexts.map((t) => t.text),...rt.pixelTexts].join(' | '); }
 function assertLayout(node, trail = 'widget') {
   if (node.kind === 'text') {
     assert.equal(node.lineLimit, 1, `${trail}: text must be single-line`);
@@ -216,7 +218,7 @@ await test('CSV BOM, quotes, dates, sorting, duplicate rows and malformed payloa
 });
 await test('Widget parameters select supported cards without private values or arbitrary URLs', async () => {
   const api = await runtime().api();
-  assert.deepEqual(api.chosenCards('large', 'air'), ['sora','spx','train','air']);
+  assert.deepEqual(api.chosenCards('large', 'air'), ['train','sora','spx','weather']);
   assert.deepEqual(api.chosenCards('medium','local'), ['train','air']);
   assert.deepEqual(api.chosenCards('medium','sora,air'), ['sora','air']);
   assert.deepEqual(api.chosenCards('small','https://example.com'), ['sora']);
@@ -248,9 +250,11 @@ for (const [width,height] of [[320,568],[375,667],[390,844],[430,932],[440,956]]
       const rt = runtime({family,width,height,files:settingsFiles({autoLocation:true,airConsent:true,destination:'lakeside'}),parameter:family==='medium'?'local':''});
       const api = await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions(family));
       if(family==='large') {
-        assert.match(widgetText(rt),/Historical/); assert.match(widgetText(rt),/29 Jul · verify/);
-        assert.match(widgetText(rt),/1.0846/); assert.match(widgetText(rt),/US AQI · model/);
-        assert.equal(rt.result.children.filter((c)=>c.kind==='stack').length,4);
+        assert.match(widgetText(rt),/BOARD BY/); assert.match(widgetText(rt),/ARRIVE/);
+        assert.match(widgetText(rt),/\| 1\.08 \|/,'SORA shows two decimals'); assert.match(widgetText(rt),/19\.22/);
+        assert.equal(rt.requests.some((u)=>u.includes('air-quality')),false,'Large widget no longer requests AQI');
+        assert.ok(rt.requests.some((u)=>u.includes('twenty-four-hr-forecast')),'Large widget loads the NEA forecast');
+        assert.equal(rt.result.children.filter((c)=>c.kind==='stack').length,3);
         assert.equal(rt.locationCalls,1);
         captures.push({name:`${family}-${width}x${height}`,dimension:api.widgetDimensions(family),tree:rt.result});
       }
@@ -260,7 +264,8 @@ for (const [width,height] of [[320,568],[375,667],[390,844],[430,932],[440,956]]
 await test('First run performs no location lookup or air-data sharing without in-app consent', async () => {
   const rt=runtime(); await rt.run();
   assert.equal(rt.locationCalls,0); assert.equal(rt.requests.some((u)=>u.includes('air-quality-api')),false);
-  assert.match(widgetText(rt),/Enable location/); assert.match(widgetText(rt),/Enable air quality/);
+  assert.match(widgetText(rt),/Enable location/); assert.doesNotMatch(widgetText(rt),/air quality/i,'Large no longer carries AQI');
+  const air=runtime({family:'small',parameter:'air'}); await air.run(); assert.match(widgetText(air),/Enable air quality/);
 });
 await test('AQI rounds only outgoing coordinates; precise location remains local', async () => {
   const rt=runtime({family:'small',parameter:'air',files:settingsFiles({autoLocation:true,airConsent:true})}); await rt.run();
@@ -282,7 +287,7 @@ await test('Home station nearest, outside Singapore, missing and malformed sourc
     const rt=runtime({family:'small',parameter:'train',location:loc,files:settingsFiles({autoLocation:true})}); await rt.run();assert.match(widgetText(rt),pattern);
   }
   const rt=runtime({offline:true}); const api=await rt.api();await rt.run();assertWidget(rt,api.widgetDimensions('large'));
-  assert.match(widgetText(rt),/Rates unavailable/);assert.match(widgetText(rt),/Valuation unavailable/);
+  assert.ok(rt.pixelTexts.filter((t)=>t==='—').length>=2,'Missing rates and valuation show dashes, never invented values');
 });
 await test('Home turf requires a nearby automatic home station; manual same-station is explicit', async () => {
   const rt = runtime(), api = await rt.api();
@@ -340,7 +345,7 @@ await test('Cached travel fixes state their age, expire, and do not pretend to b
   const settings={autoLocation:true,location:{latitude:51.5,longitude:-0.1,checkedAt:NOW-2*HOUR}};
   const rt=runtime({family:'large',locationError:true,offline:true,files:settingsFiles(settings)});
   const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions('large'));
-  assert.match(widgetText(rt),/Location 2h ago · saved/); assert.match(widgetText(rt),/WANDER MODE/);
+  assert.match(widgetText(rt),/WANDER MODE/); assert.doesNotMatch(widgetText(rt),/BOARD BY/);
   const card=api.travelCard(settings,{value:settings.location,cached:true}); assert.equal(card.warning,true);
   settings.location.checkedAt=NOW-7*HOUR;
   assert.equal(api.travelCard(settings,{value:settings.location,cached:true}),null);
@@ -349,17 +354,18 @@ await test('Cached travel fixes state their age, expire, and do not pretend to b
 });
 await test('A failed card does not break unrelated cards', async () => {
   const rt=runtime({failure:'valuation-data.json'});await rt.run();
-  assert.match(widgetText(rt),/1.0846/);assert.match(widgetText(rt),/Valuation unavailable/);
+  assert.match(widgetText(rt),/\| 1\.08 \|/);assert.ok(rt.pixelTexts.includes('—'),'Failed valuation shows a dash');
 });
 await test('Validated caches survive outage and corrupt/expired caches fail safely', async () => {
-  const first=runtime();await first.run();
+  // Source/caching labels live on the medium and small cards; large shows stale values muted.
+  const first=runtime({family:'medium',parameter:'sora,spx'});await first.run();
   const files=new Map(first.files);
   for(const [key,value] of files) if(key.includes('sora-v1')||key.includes('spx-v1')) {const record=JSON.parse(value);record.fetchedAt=NOW-4*HOUR;files.set(key,JSON.stringify(record));}
-  const second=runtime({files,offline:true});await second.run();assert.match(widgetText(second),/13 Oct · cached/);assert.match(widgetText(second),/12 Oct · cached/);
+  const second=runtime({family:'medium',parameter:'sora,spx',files,offline:true});await second.run();assert.match(widgetText(second),/13 Oct · cached/);assert.match(widgetText(second),/12 Oct · cached/);
   for(const [key] of files) if(key.includes('sora-v1'))files.set(key,'{broken');
-  const third=runtime({files,offline:true});await third.run();assert.match(widgetText(third),/Rates unavailable/);
+  const third=runtime({family:'medium',parameter:'sora,spx',files,offline:true});await third.run();assert.match(widgetText(third),/Rates unavailable/);
   for(const [key,value] of files)if(key.includes('spx-v1')){const record=JSON.parse(value);record.fetchedAt=NOW-15*DAY;files.set(key,JSON.stringify(record));}
-  const fourth=runtime({files,offline:true});await fourth.run();assert.match(widgetText(fourth),/Valuation unavailable/);
+  const fourth=runtime({family:'medium',parameter:'sora,spx',files,offline:true});await fourth.run();assert.match(widgetText(fourth),/Valuation unavailable/);
 });
 await test('AQI never reuses another location cache or null model values', async () => {
   const settings={airConsent:true,airMode:'manual',airLocation:{latitude:1.3,longitude:103.8,checkedAt:NOW}};
@@ -372,7 +378,7 @@ await test('Malformed cache records still permit online refresh; future cached l
   const files = settingsFiles({autoLocation:true,location:{...farrer,checkedAt:NOW+DAY}});
   files.set('/docs/pocket-desk/sora-v1.json',JSON.stringify({fetchedAt:NOW,value:[null]}));
   const rt=runtime({files,locationError:true});await rt.run();
-  assert.match(widgetText(rt),/1.0846/);assert.match(widgetText(rt),/Location unavailable/);
+  assert.match(widgetText(rt),/\| 1\.08 \|/);assert.match(widgetText(rt),/Location unavailable/);
   assert.equal(rt.requests.some((url)=>url.includes('pub?output=csv')),true);
 });
 await test('AQI local dates agree with local times across Singapore midnight', async () => {
@@ -434,7 +440,7 @@ await test('Sixty-observation synthetic fixture renders the full three-series ch
   for(const [width,height] of [[320,568],[390,844],[430,932]]) {
     const rt=runtime({width,height,files:settingsFiles({autoLocation:true,airConsent:true}),fixtureOverrides:{'pub?output=csv':csv,'valuation-data.json':{rows}}});
     const api=await rt.api();await rt.run();assertWidget(rt,api.widgetDimensions('large'));
-    assert.match(widgetText(rt),/60 obs/);
+    assert.match(widgetText(rt),/\| 1\.08 \|/);
     captures.push({name:`synthetic-60-observations-${width}`,dimension:api.widgetDimensions('large'),tree:rt.result});
   }
 });
@@ -466,7 +472,7 @@ await test('P/E instrument clamps its marker, AQI ticks encode the actual value,
   assert.equal(lit(0), 0); assert.equal(lit(42), 4); assert.equal(lit(100), 10); assert.equal(lit(500), 30); assert.equal(lit(undefined), 0);
 });
 await test('AQI 0–1000 prints completely inside one Retina drawing without compressible text stacks', async () => {
-  for(const aqi of [0,42,100,245,300,500,1000]) for(const [width,height] of [[320,568],[390,844],[440,956]]) for(const family of width===320?['small','medium','large']:['large']) {
+  for(const aqi of [0,42,100,245,300,500,1000]) for(const [width,height] of [[320,568],[390,844],[440,956]]) for(const family of width===320?['small','medium']:['medium']) {
     const rt=runtime({family,parameter:family==='small'?'air':'local',width,height,files:settingsFiles({autoLocation:true,airConsent:true}),fixtureOverrides:{'air-quality?':{current:{us_aqi:aqi,time:NOW/1000}}}});
     const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions(family));
     const value=rt.drawnTexts.find((t)=>t.text===String(aqi)); assert.ok(value,`AQI ${aqi} is rendered directly in its gauge`);
@@ -488,7 +494,7 @@ await test('Home, saved-home, travel, manual-home, missing and no-route retain h
     {name:'no-nearby-route',location:{latitude:1.250,longitude:103.635},settings:{autoLocation:true}},
     {name:'home-station-farther',location:{latitude:1.337,longitude:103.716},settings:{autoLocation:true}},
   ];
-  for(const state of states) for(const [width,height] of [[320,568],[390,844]]) for(const family of ['small','medium','large']) {
+  for(const state of states) for(const [width,height] of [[320,568],[390,844]]) for(const family of ['small','medium']) {
     const rt=runtime({family,parameter:family==='medium'?'local':'train',width,height,location:state.location,locationError:state.locationError,
       files:settingsFiles({...state.settings,airConsent:true}),fixtureOverrides:{'air-quality?':{current:{us_aqi:245,time:NOW/1000}}}});
     const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions(family));
@@ -516,19 +522,41 @@ await test('Home, saved-home, travel, manual-home, missing and no-route retain h
     captures.push({name:`${family}-${state.name}-${width}`,dimension:api.widgetDimensions(family),tree:rt.result});
   }
 });
-await test('Leading text rows use explicit trailing spacers and source metadata stays clear of ticket divider', async () => {
-  const rt=runtime({files:settingsFiles({autoLocation:true,airConsent:true})}); await rt.run();
-  const visit=(node)=>{
-    if(node.axis==='horizontal'&&node.children.filter((c)=>c.kind==='text').length===1&&node.children.every((c)=>['text','spacer'].includes(c.kind))) {
-      assert.equal(node.children.at(-1).kind,'spacer','One-label rows need trailing spacer, including leading alignment');
-    }
-    for(const child of node.children||[])visit(child);
-  }; visit(rt.result);
-  const ticket=rt.result.children.filter((c)=>c.kind==='stack')[2],content=ticket.children[0];
-  assert.equal(content.axis,'horizontal'); assert.equal(content.children.filter((c)=>c.kind==='stack').length,2);
-  const route=content.children[0];
-  const source=route.children.find((node)=>node.children?.some((text)=>text.text?.includes('29 Jul · verify')));
-  assert.ok(source); assert.ok(source.size.width<ticket.size.width*.63-9,'Source footer stays entirely left of perforation');
+await test('Night Platform links every section and keeps Courts and Seerr icon-only', async () => {
+  const rt=runtime({files:settingsFiles({autoLocation:true})}); await rt.run();
+  const urls=[]; const visit=(n)=>{if(n.url)urls.push(n.url);(n.children||[]).forEach(visit);}; visit(rt.result);
+  for(const site of ['sg-last-train-home','sora-rates','spy-valuation-bands','nea.gov.sg','courts.kushlu.com','seerr.kushlu.com']) assert.ok(urls.some((u)=>u.includes(site)),site);
+  assert.doesNotMatch(widgetText(rt),/Courts|Seerr/i,'Link buttons carry icons only');
+  assert.equal(rt.texts.length,0,'Large lettering is pixel-drawn, never native text that can ellipsize');
+});
+await test('Night Platform states never invent a departure and highlight the current weather region', async () => {
+  for(const [loc,region,title] of [[lakeside,'west','HOME TURF'],[{latitude:35.68,longitude:139.76},null,'WANDER MODE'],[farrer,'central',null]]) {
+    const rt=runtime({location:loc,files:settingsFiles({autoLocation:true})}); const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions('large'));
+    const paths=rt.result.backgroundImage.commands.filter((c)=>c.type==='fillPath');
+    assert.equal(paths.length,region?2:1,'Hero card plus one inverted column only when the region is known');
+    if(title) { assert.match(widgetText(rt),new RegExp(title)); assert.doesNotMatch(widgetText(rt),/BOARD BY/); }
+    else assert.match(widgetText(rt),/BOARD BY/);
+  }
+  const api=await runtime().api();
+  assert.equal(api.weatherRegion(lakeside),'west'); assert.equal(api.weatherRegion({latitude:1.3536,longitude:103.9452}),'east');
+  assert.equal(api.weatherRegion({latitude:1.4369,longitude:103.7864}),'north'); assert.equal(api.weatherRegion({latitude:1.2840,longitude:103.8515}),'south');
+  assert.equal(api.weatherRegion({latitude:1.3510,longitude:103.8485}),'central'); assert.equal(api.weatherRegion({latitude:51.5,longitude:-0.1}),null);
+  assert.equal(api.weatherKind('TL','Thundery Showers'),'thunder'); assert.equal(api.weatherKind('LR','Light Rain'),'rain');
+  assert.equal(api.weatherKind('PC','Partly Cloudy (Day)'),'partly'); assert.equal(api.weatherKind('PN','Partly Cloudy (Night)'),'partlyNight');
+  assert.equal(api.weatherKind('CL','Cloudy'),'cloud'); assert.equal(api.weatherKind('HZ','Hazy'),'cloud');
+  const forecast=api.parseWeather(json(resolve(root,'scripts/fixtures/nea-24h.json')));
+  assert.equal(forecast.periods.length,3); assert.ok(forecast.periods.every((p)=>Object.keys(p.regions).length===5));
+  assert.throws(()=>api.parseWeather({data:{records:[]}}));
+  assert.equal(api.minuteText(24*60+30),'00:30'); assert.equal(api.minuteText(23*60+48),'23:48');
+});
+await test('Night Platform scales to every supported large size within its drawing', async () => {
+  for(const [width,height] of [[320,568],[390,844],[440,956]]) {
+    const rt=runtime({width,height,files:settingsFiles({autoLocation:true})}); const api=await rt.api(); await rt.run(); assertWidget(rt,api.widgetDimensions('large'));
+    const {size,commands}=rt.result.backgroundImage;
+    assert.ok(commands.length<4000,'Pixel drawing stays within a sane command budget');
+    for(const c of commands.filter((c)=>c.type==='fillRect').slice(1)) assert.ok(c.rect.x>=-0.01&&c.rect.y>=-0.01&&c.rect.x+c.rect.width<=size.width+0.01&&c.rect.y+c.rect.height<=size.height+0.01,'Pixels stay inside the widget');
+    captures.push({name:`night-platform-${width}`,dimension:api.widgetDimensions('large'),tree:rt.result});
+  }
 });
 await test('Transit rail derives colors and stops from the calculated journey only', async () => {
   const rt = runtime(), api = await rt.api();
@@ -548,20 +576,6 @@ await test('Every small instrument and every medium pair fits the smallest suppo
     const api = await rt.api(); await rt.run(); assertWidget(rt, api.widgetDimensions(family));
     if(family === 'small' || parameter === 'sora,spx' || parameter === 'train,air') captures.push({name:`${family}-${parameter}-292`,dimension:api.widgetDimensions(family),tree:rt.result});
   }
-});
-await test('Large layout stays asymmetric with separate source links and honest warning text', async () => {
-  const rt = runtime({width:320,height:568,files:settingsFiles({autoLocation:true,airConsent:true})}), api=await rt.api(); await rt.run();
-  const [header,finance,ticket,footer] = rt.result.children.filter((c) => c.kind === 'stack');
-  assert.equal(header.size.height,16); assert.equal(ticket.size.width,268);
-  const panels = finance.children.filter((c) => c.kind === 'stack');
-  assert.ok(panels[0].size.width > panels[1].size.width * 1.4);
-  assert.equal(panels[0].url,'https://kush0511.github.io/sora-rates/');
-  assert.equal(panels[1].url,'https://kush0511.github.io/spy-valuation-bands/');
-  assert.equal(ticket.url,'https://kush0511.github.io/sg-last-train-home/');
-  assert.equal(footer.children.find((c) => c.kind === 'stack').url,'https://open-meteo.com/en/docs/air-quality-api');
-  assert.match(widgetText(rt),/Historical · 29 Jul · verify/); assert.match(widgetText(rt),/Location now/);
-  assert.match(widgetText(rt),/US AQI · model/); assert.match(widgetText(rt),/CAMS \/ Open-Meteo/);
-  assert.equal(api.largeLayout({width:292,height:311}).finance,103);
 });
 const quoteFixture = (overrides = {}) => ({ chart: { result: [{ meta: { symbol: '^GSPC', instrumentType: 'INDEX', regularMarketPrice: 8000, regularMarketTime: (NOW - 60000) / 1000, ...overrides } }], error: null } });
 await test('Fresh SPX quote recomputes P/E without rewriting history or EPS date', async () => {

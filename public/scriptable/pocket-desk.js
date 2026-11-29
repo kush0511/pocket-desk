@@ -19,6 +19,10 @@ const PD = {
   trainData: 'https://raw.githubusercontent.com/kush0511/sg-last-train-home/main/',
   stationsData: 'https://kush0511.github.io/pocket-desk/data/sg-station-coordinates.json',
   airSite: 'https://open-meteo.com/en/docs/air-quality-api',
+  weatherData: 'https://api-open.data.gov.sg/v2/real-time/api/twenty-four-hr-forecast',
+  weatherSite: 'https://www.nea.gov.sg/weather',
+  courtsSite: 'https://courts.kushlu.com/',
+  seerrSite: 'https://seerr.kushlu.com/',
   // Fixed approximate Singapore centre, not a home address or national boundary.
   // Great-circle distances are computed entirely on-device; no country lookup.
   singaporeReference: { latitude: 1.3521, longitude: 103.8198 },
@@ -275,6 +279,63 @@ function setupUrl(section = '') {
 function mapsUrl(station = 'Lakeside') {
   return 'https://maps.apple.com/?daddr=' + encodeURIComponent(station + ' MRT Station, Singapore') + '&dirflg=r';
 }
+// NEA 24-hour forecast: three periods x five regions, mapped to four pixel sprites.
+const WEATHER_REGIONS = ['north', 'east', 'central', 'west', 'south'];
+function weatherKind(code, text) {
+  const t = `${code || ''} ${text || ''}`.toLowerCase();
+  if (/thunder|\b(tl|ht|hg|ts)\b/.test(t)) return 'thunder';
+  if (/rain|shower|drizzle|\b(lr|ra|hr|dr|sh|ls|ps|hs)\b/.test(t)) return 'rain';
+  if (/fair|sunny|partly|\b(fa|fn|fw|su|pc|pn|wf)\b/.test(t)) return /night|\b(fn|pn)\b/.test(t) ? 'partlyNight' : 'partly';
+  return 'cloud';
+}
+function validWeather(w) {
+  return w && Array.isArray(w.periods) && w.periods.length >= 1 && w.periods.length <= 4 &&
+    w.periods.every((p) => finite(p.start) && WEATHER_REGIONS.every((r) => typeof p.regions?.[r] === 'string')) &&
+    (w.low == null || finite(w.low)) && (w.high == null || finite(w.high));
+}
+function parseWeather(json) {
+  const record = json?.data?.records?.[0];
+  if (!record || !Array.isArray(record.periods)) throw new Error('Forecast unavailable');
+  const value = {
+    low: record.general?.temperature?.low, high: record.general?.temperature?.high,
+    periods: record.periods.slice(0, 3).map((p) => ({
+      start: Date.parse(p.timePeriod?.start), label: p.timePeriod?.text || '',
+      regions: Object.fromEntries(WEATHER_REGIONS.map((r) => [r, weatherKind(p.regions?.[r]?.code, p.regions?.[r]?.text)])),
+    })),
+  };
+  if (!validWeather(value)) throw new Error('Malformed forecast');
+  return value;
+}
+async function loadWeather() {
+  return cached('weather-v1', 30 * 60000, 26 * PD.hour, async () => parseWeather(await requestJson(PD.weatherData)), validWeather);
+}
+// Approximate NEA forecast regions from coordinates (Lakeside → west, Tampines → east).
+function weatherRegion(location) {
+  if (!location || !finite(location.latitude) || !finite(location.longitude)) return null;
+  const { latitude: lat, longitude: lon } = location;
+  if (lat < 1.15 || lat > 1.5 || lon < 103.55 || lon > 104.1) return null;
+  if (lon < 103.78) return 'west';
+  if (lon > 103.9) return 'east';
+  if (lat > 1.39) return 'north';
+  if (lat < 1.3) return 'south';
+  return 'central';
+}
+function periodShort(period) {
+  const hour = Number(new Date(period.start + 8 * PD.hour).toISOString().slice(11, 13));
+  return hour >= 18 || hour < 6 ? 'NIGHT' : hour < 12 ? 'MORN' : 'AFT';
+}
+async function weatherCard(locationResult) {
+  try {
+    const result = await loadWeather();
+    return { key: 'weather', url: PD.weatherSite, value: result.value, offline: result.offline,
+      region: weatherRegion(locationResult?.value) };
+  } catch { return { key: 'weather', url: PD.weatherSite, unavailable: true, region: weatherRegion(locationResult?.value) }; }
+}
+// Service-day minutes (may exceed 24:00) to a 24-hour SGT clock string.
+function minuteText(minutes) {
+  const minute = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
 function emptyCard(key, title, message, detail, url) {
   return { key, title, metric: '—', label: message, detail, foot: 'Tap to open', url: url || setupUrl(key), warning: true, unavailable: true };
 }
@@ -381,8 +442,7 @@ async function trainCard(settings, locationResult, preloaded, preloadedCoordinat
     const journey = engine.calculateLastTrain({ originId: origin.id, destinationId: destination.id, date: serviceDate, bufferMinutes: settings.buffer }).recommended;
     if (!journey) return emptyCard('train', 'LAST TRAIN', 'No route available', `${origin.name} → ${destination.name}`, PD.trainSite);
     const departed = engine.hasDeparturePassed(serviceDate, journey.boardBy, new Date());
-    const minute = ((journey.boardBy % 1440) + 1440) % 1440;
-    const time = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+    const time = minuteText(journey.boardBy);
     const stale = isoAge(data.date) > 45;
     return { key: 'train', state: 'journey', title: 'LAST TRAIN', metric: departed && !stale ? 'Ended' : time,
       label: stale ? 'Historical estimate' : departed ? `Last board-by ${time} SGT` : `${journey.confidence !== 'exact' ? 'Est. ' : ''}board-by · SGT`,
@@ -391,6 +451,8 @@ async function trainCard(settings, locationResult, preloaded, preloadedCoordinat
       extra: `${locationLabel} · station-to-station only`, warning: stale || result.offline || locationResult.cached || departed,
       url: PD.trainSite, maps: mapsUrl(destination.name), route: journey, locationLabel, sourceDate: data.date,
       origin: origin.name, destination: destination.name,
+      arrive: minuteText(journey.arriveBy),
+      routeStops: [origin.name, ...journey.transfers.map((t) => data.stations.find((s) => s.id === t.stationId)?.name || ''), destination.name],
       routeLines: journey.rides.map((ride) => {
         const pattern = data.patterns.find((p) => p.id === ride.patternId);
         return { id: pattern?.lineId || '', from: ride.fromCode, to: ride.toCode, stops: ride.stopCodes.length - 1 };
@@ -400,7 +462,8 @@ async function trainCard(settings, locationResult, preloaded, preloadedCoordinat
 function chosenCards(family, parameter) {
   const p = String(parameter || '').trim().toLowerCase();
   const keys = ['sora', 'spx', 'train', 'air'];
-  if (family === 'large' || family === 'extraLarge') return keys;
+  // Large is the Night Platform: train, rates, valuation and the NEA forecast (no AQI).
+  if (family === 'large' || family === 'extraLarge') return ['train', 'sora', 'spx', 'weather'];
   if (family === 'small' || family.startsWith('accessory')) return [keys.includes(p) ? p : 'sora'];
   if (p === 'local') return ['train', 'air'];
   const chosen = [...new Set(p.split(',').map((x) => x.trim()).filter((x) => keys.includes(x)))];
@@ -729,6 +792,257 @@ function largeLayout(dimension) {
   const ticket = Math.round(95 + (dimension.height - 311) * 0.18), air = Math.round(52 + (dimension.height - 311) * 0.08);
   return { width: dimension.width - 24, finance: usableHeight - 16 - 21 - ticket - air, ticket, air };
 }
+// ---------------------------------------------------------------------------
+// NIGHT PLATFORM: the large widget. Everything is drawn as pixels on a 338×354
+// design grid, scaled to the device's large-widget size and snapped to @3x
+// pixels. Scriptable cannot load a pixel font, so lettering is a 5×7 bitmap.
+const NP = { ink: '1C1B19', paper: 'EFECE3', muted: '8A867C', ns: 'D42E12', ew: '009645', on: 'E0702A', m1: '2F6DB3', m3: '8A55B0', grey: 'B8B3A7' };
+// Sprite colours inside the inverted (current-region) weather column.
+const NP_INVERT = { '1C1B19': 'EFECE3', D9D5CA: '55524B', F2A93B: 'FFCF5C', '3E8ED8': '7FC2F5', '8A55B0': 'C7A2EE', E8E1C9: 'F3EEDD' };
+const NP_SPRITES = {
+  rain: { w: 20, h: 16, d: '6,0,6,2,1C1B19;4,2,2,2,1C1B19;6,2,6,2,D9D5CA;12,2,4,2,1C1B19;2,4,2,2,1C1B19;4,4,12,2,D9D5CA;16,4,2,2,1C1B19;0,6,2,2,1C1B19;2,6,16,2,D9D5CA;18,6,2,2,1C1B19;2,8,16,2,1C1B19;2,12,2,2,3E8ED8;8,12,2,2,3E8ED8;14,12,2,2,3E8ED8;0,14,2,2,3E8ED8;6,14,2,2,3E8ED8;12,14,2,2,3E8ED8' },
+  thunder: { w: 20, h: 20, d: '6,0,6,2,1C1B19;4,2,2,2,1C1B19;6,2,6,2,D9D5CA;12,2,4,2,1C1B19;2,4,2,2,1C1B19;4,4,12,2,D9D5CA;16,4,2,2,1C1B19;0,6,2,2,1C1B19;2,6,16,2,D9D5CA;18,6,2,2,1C1B19;2,8,8,2,1C1B19;10,8,4,2,8A55B0;14,8,4,2,1C1B19;8,10,4,2,8A55B0;6,12,10,2,8A55B0;2,14,2,2,3E8ED8;10,14,4,2,8A55B0;0,16,2,2,3E8ED8;8,16,4,2,8A55B0;8,18,2,2,8A55B0' },
+  cloud: { w: 20, h: 16, d: '6,2,6,2,1C1B19;4,4,2,2,1C1B19;6,4,6,2,D9D5CA;12,4,4,2,1C1B19;2,6,2,2,1C1B19;4,6,12,2,D9D5CA;16,6,2,2,1C1B19;0,8,2,2,1C1B19;2,8,16,2,D9D5CA;18,8,2,2,1C1B19;0,10,2,2,1C1B19;2,10,16,2,D9D5CA;18,10,2,2,1C1B19;2,12,16,2,1C1B19' },
+  partly: { w: 20, h: 16, d: '12,0,4,2,F2A93B;10,2,8,2,F2A93B;10,4,8,2,F2A93B;4,6,6,2,1C1B19;10,6,2,2,D9D5CA;12,6,4,2,F2A93B;2,8,2,2,1C1B19;4,8,6,2,D9D5CA;10,8,6,2,1C1B19;0,10,2,2,1C1B19;2,10,14,2,D9D5CA;16,10,2,2,1C1B19;0,12,2,2,1C1B19;2,12,14,2,D9D5CA;16,12,2,2,1C1B19;2,14,14,2,1C1B19' },
+  tennis: { w: 26, h: 26, d: '8,0,10,2,1C1B19;4,2,4,2,1C1B19;8,2,10,2,C4D13F;18,2,4,2,1C1B19;2,4,2,2,1C1B19;4,4,18,2,C4D13F;22,4,2,2,1C1B19;2,6,4,2,1C1B19;6,6,14,2,C4D13F;20,6,4,2,1C1B19;0,8,2,2,1C1B19;2,8,4,2,C4D13F;6,8,2,2,1C1B19;8,8,10,2,C4D13F;18,8,2,2,1C1B19;20,8,4,2,C4D13F;24,8,2,2,1C1B19;0,10,2,2,1C1B19;2,10,6,2,C4D13F;8,10,2,2,1C1B19;10,10,6,2,C4D13F;16,10,2,2,1C1B19;18,10,6,2,C4D13F;24,10,2,2,1C1B19;0,12,2,2,1C1B19;2,12,6,2,C4D13F;8,12,2,2,1C1B19;10,12,6,2,C4D13F;16,12,2,2,1C1B19;18,12,6,2,C4D13F;24,12,2,2,1C1B19;0,14,2,2,1C1B19;2,14,6,2,C4D13F;8,14,2,2,1C1B19;10,14,6,2,C4D13F;16,14,2,2,1C1B19;18,14,6,2,C4D13F;24,14,2,2,1C1B19;0,16,2,2,1C1B19;2,16,4,2,C4D13F;6,16,2,2,1C1B19;8,16,10,2,C4D13F;18,16,2,2,1C1B19;20,16,4,2,C4D13F;24,16,2,2,1C1B19;2,18,4,2,1C1B19;6,18,14,2,C4D13F;20,18,4,2,1C1B19;2,20,2,2,1C1B19;4,20,18,2,C4D13F;22,20,2,2,1C1B19;4,22,4,2,1C1B19;8,22,10,2,C4D13F;18,22,4,2,1C1B19;8,24,10,2,1C1B19' },
+  film: { w: 22, h: 18, d: '0,0,22,2,1C1B19;0,2,2,2,1C1B19;4,2,2,2,1C1B19;6,2,10,2,EBA33A;16,2,2,2,1C1B19;20,2,2,2,1C1B19;0,4,6,2,1C1B19;6,4,10,2,EBA33A;16,4,6,2,1C1B19;0,6,2,2,1C1B19;4,6,2,2,1C1B19;6,6,10,2,EBA33A;16,6,2,2,1C1B19;20,6,2,2,1C1B19;0,8,6,2,1C1B19;6,8,10,2,EBA33A;16,8,6,2,1C1B19;0,10,2,2,1C1B19;4,10,2,2,1C1B19;6,10,10,2,EBA33A;16,10,2,2,1C1B19;20,10,2,2,1C1B19;0,12,6,2,1C1B19;6,12,10,2,EBA33A;16,12,6,2,1C1B19;0,14,2,2,1C1B19;4,14,2,2,1C1B19;6,14,10,2,EBA33A;16,14,2,2,1C1B19;20,14,2,2,1C1B19;0,16,22,2,1C1B19' },
+  train: { w: 58, h: 14, d: '4,0,44,2,EFECE3;2,2,50,2,EFECE3;0,4,4,2,EFECE3;4,4,4,2,1C1B19;8,4,2,2,EFECE3;10,4,4,2,1C1B19;14,4,2,2,EFECE3;16,4,4,2,1C1B19;20,4,4,2,EFECE3;24,4,4,2,1C1B19;28,4,2,2,EFECE3;30,4,4,2,1C1B19;34,4,2,2,EFECE3;36,4,4,2,1C1B19;40,4,4,2,EFECE3;44,4,6,2,1C1B19;50,4,6,2,EFECE3;0,6,4,2,EFECE3;4,6,4,2,1C1B19;8,6,2,2,EFECE3;10,6,4,2,1C1B19;14,6,2,2,EFECE3;16,6,4,2,1C1B19;20,6,4,2,EFECE3;24,6,4,2,1C1B19;28,6,2,2,EFECE3;30,6,4,2,1C1B19;34,6,2,2,EFECE3;36,6,4,2,1C1B19;40,6,4,2,EFECE3;44,6,6,2,1C1B19;50,6,8,2,EFECE3;0,8,58,2,EFECE3;0,10,58,2,EFECE3;2,12,6,2,EFECE3;10,12,6,2,EFECE3;36,12,6,2,EFECE3;44,12,6,2,EFECE3' },
+};
+NP_SPRITES.partlyNight = { ...NP_SPRITES.partly, d: NP_SPRITES.partly.d.replaceAll('F2A93B', 'E8E1C9') };
+// 5×7 bitmap font: seven rows per glyph, bit 16 is the leftmost column.
+const NP_FONT = {
+  A: [14, 17, 17, 31, 17, 17, 17], B: [30, 17, 17, 30, 17, 17, 30], C: [14, 17, 16, 16, 16, 17, 14], D: [30, 17, 17, 17, 17, 17, 30],
+  E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16], G: [14, 17, 16, 23, 17, 17, 15], H: [17, 17, 17, 31, 17, 17, 17],
+  I: [14, 4, 4, 4, 4, 4, 14], J: [7, 2, 2, 2, 2, 18, 12], K: [17, 18, 20, 24, 20, 18, 17], L: [16, 16, 16, 16, 16, 16, 31],
+  M: [17, 27, 21, 21, 17, 17, 17], N: [17, 17, 25, 21, 19, 17, 17], O: [14, 17, 17, 17, 17, 17, 14], P: [30, 17, 17, 30, 16, 16, 16],
+  Q: [14, 17, 17, 17, 21, 18, 13], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4],
+  U: [17, 17, 17, 17, 17, 17, 14], V: [17, 17, 17, 17, 17, 10, 4], W: [17, 17, 17, 21, 21, 21, 10], X: [17, 17, 10, 4, 10, 17, 17],
+  Y: [17, 17, 10, 4, 4, 4, 4], Z: [31, 1, 2, 4, 8, 16, 31],
+  a: [0, 0, 14, 1, 15, 17, 15], b: [16, 16, 22, 25, 17, 17, 30], c: [0, 0, 14, 16, 16, 17, 14], d: [1, 1, 13, 19, 17, 17, 15],
+  e: [0, 0, 14, 17, 31, 16, 14], f: [6, 9, 8, 28, 8, 8, 8], g: [0, 0, 15, 17, 15, 1, 14], h: [16, 16, 22, 25, 17, 17, 17],
+  i: [4, 0, 12, 4, 4, 4, 14], j: [2, 0, 6, 2, 2, 18, 12], k: [16, 16, 18, 20, 24, 20, 18], l: [12, 4, 4, 4, 4, 4, 14],
+  m: [0, 0, 26, 21, 21, 17, 17], n: [0, 0, 22, 25, 17, 17, 17], o: [0, 0, 14, 17, 17, 17, 14], p: [0, 0, 30, 17, 30, 16, 16],
+  q: [0, 0, 15, 17, 15, 1, 1], r: [0, 0, 22, 25, 16, 16, 16], s: [0, 0, 15, 16, 14, 1, 30], t: [8, 8, 28, 8, 8, 9, 6],
+  u: [0, 0, 17, 17, 17, 19, 13], v: [0, 0, 17, 17, 17, 10, 4], w: [0, 0, 17, 17, 21, 21, 10], x: [0, 0, 17, 10, 4, 10, 17],
+  y: [0, 0, 17, 17, 15, 1, 14], z: [0, 0, 31, 2, 4, 8, 31],
+  0: [14, 17, 17, 17, 17, 17, 14], 1: [4, 12, 4, 4, 4, 4, 14], 2: [14, 17, 1, 2, 4, 8, 31], 3: [30, 1, 1, 14, 1, 1, 30],
+  4: [2, 6, 10, 18, 31, 2, 2], 5: [31, 16, 30, 1, 1, 17, 14], 6: [6, 8, 16, 30, 17, 17, 14], 7: [31, 1, 2, 4, 8, 8, 8],
+  8: [14, 17, 17, 14, 17, 17, 14], 9: [14, 17, 17, 15, 1, 2, 12],
+  ':': [0, 0, 16, 0, 16, 0, 0], '.': [0, 0, 0, 0, 0, 0, 16], "'": [16, 16, 0, 0, 0, 0, 0], '°': [24, 24, 0, 0, 0, 0, 0],
+  '-': [0, 0, 0, 14, 0, 0, 0], '/': [1, 1, 2, 4, 8, 16, 16], '×': [0, 17, 10, 4, 10, 17, 0], '(': [2, 4, 8, 8, 8, 4, 2],
+  ')': [8, 4, 2, 2, 2, 4, 8], '&': [12, 18, 20, 8, 21, 18, 13], '!': [4, 4, 4, 4, 4, 0, 4], '?': [14, 17, 1, 2, 4, 0, 4],
+  ',': [0, 0, 0, 0, 0, 8, 16], '→': [0, 4, 2, 31, 2, 4, 0], '—': [0, 0, 0, 31, 0, 0, 0],
+};
+const NP_NARROW = new Set([':', '.', "'", '°', ',', '!']);
+function npGlyph(ch) {
+  const rows = NP_FONT[ch] || NP_FONT[String(ch).toUpperCase()] || (ch === ' ' ? null : NP_FONT['?']);
+  if (!rows) return { rows: [0, 0, 0, 0, 0, 0, 0], width: 3, shift: 0 };
+  if (!NP_NARROW.has(ch)) return { rows, width: 5, shift: 0 };
+  // Trim narrow punctuation to the columns it actually uses.
+  const used = [0, 1, 2, 3, 4].filter((c) => rows.some((r) => r & (16 >> c)));
+  return { rows, width: used.length ? used[used.length - 1] - used[0] + 1 : 1, shift: used[0] || 0 };
+}
+function npTextWidth(text, scale = 1, gap = 1) {
+  const chars = [...String(text)];
+  return chars.reduce((sum, ch) => sum + npGlyph(ch).width * scale, 0) + Math.max(0, chars.length - 1) * gap * scale;
+}
+function npPainter(dimension) {
+  const ctx = canvas(dimension.width, dimension.height);
+  const s = Math.min(dimension.width / 338, dimension.height / 354);
+  const ox = (dimension.width - 338 * s) / 2, oy = (dimension.height - 354 * s) / 2;
+  const snap = (v) => Math.round(v * 3) / 3; // @3x device pixels keep pixel art crisp
+  const rect = (x, y, w, h, hex) => {
+    const x0 = snap(ox + x * s), y0 = snap(oy + y * s), x1 = snap(ox + (x + w) * s), y1 = snap(oy + (y + h) * s);
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.setFillColor(color(hex)); ctx.fillRect(new Rect(x0, y0, x1 - x0, y1 - y0));
+  };
+  const round = (x, y, w, h, r, hex) => {
+    const path = new Path();
+    path.addRoundedRect(new Rect(ox + x * s, oy + y * s, w * s, h * s), r * s, r * s);
+    ctx.addPath(path); ctx.setFillColor(color(hex)); ctx.fillPath();
+  };
+  const sprite = (name, x, y, invert = false) => {
+    for (const part of NP_SPRITES[name].d.split(';')) {
+      const [px, py, pw, ph, hex] = part.split(',');
+      rect(x + Number(px), y + Number(py), Number(pw), Number(ph), invert ? NP_INVERT[hex] || hex : hex);
+    }
+  };
+  // Draws pixel text; align 'left' | 'right' | 'center' relative to x. Returns the drawn width.
+  const text = (value, x, y, scale, hex, gap = 1, align = 'left') => {
+    const width = npTextWidth(value, scale, gap);
+    // Offline tests pass NP_TRACE to read pixel lettering; Scriptable never defines it.
+    if (typeof NP_TRACE !== 'undefined') NP_TRACE.push(String(value));
+    let cursor = align === 'right' ? x - width : align === 'center' ? x - width / 2 : x;
+    cursor = Math.round(cursor);
+    for (const ch of String(value)) {
+      const glyph = npGlyph(ch);
+      glyph.rows.forEach((row, r) => {
+        for (let c = 0; c < 5; c++) {
+          if (!(row & (16 >> c))) continue;
+          // Merge horizontal runs into one rect to keep the command count low.
+          let run = 1; while (c + run < 5 && row & (16 >> (c + run))) run++;
+          rect(cursor + (c - glyph.shift) * scale, y + r * scale, run * scale, scale, hex); c += run - 1;
+        }
+      });
+      cursor += (glyph.width + gap) * scale;
+    }
+    return width;
+  };
+  return { ctx, s, ox, oy, rect, round, sprite, text };
+}
+// Repeating 8×8 dither tile (2×2 dots) across a band.
+function npDither(p, x, y, w, h, dots, hex) {
+  for (let ty = 0; ty < h; ty += 8) for (let tx = 0; tx < w; tx += 8) {
+    for (const [dx, dy] of dots) if (dy < h - ty && dx < w - tx) p.rect(x + tx + dx, y + ty + dy, 2, Math.min(2, h - ty - dy), hex);
+  }
+}
+const NP_BANDS = [[[0, 0]], [[0, 0], [4, 4]], [[0, 0], [4, 0], [0, 4], [4, 4]], [[0, 0], [4, 0], [2, 2], [0, 4], [4, 4], [6, 6]]];
+function npHero(p, card) {
+  p.round(10, 10, 318, 160, 12, NP.ink);
+  const journey = card.state === 'journey' && /^\d\d:\d\d$/.test(card.metric || '');
+  // Night-sky dither glow above the tracks.
+  NP_BANDS.forEach((dots, i) => npDither(p, 10, 106 + i * 6, 318, 6, dots, NP.paper));
+  if (journey) {
+    p.text('BOARD BY', 22, 24, 1, NP.paper, 2);
+    p.text(card.metric, 22, 40, 8, NP.paper);
+    if (card.arrive) {
+      p.text('ARRIVE', 316, 58, 1, NP.paper, 2, 'right');
+      p.text(card.arrive, 316, 75, 3, NP.paper, 1, 'right');
+    }
+  } else {
+    const title = String(card.title || 'LAST TRAIN').toUpperCase(), headline = String(card.unavailable ? card.label : card.metric || '');
+    p.text(title, 22, 24, 1, NP.paper, 2);
+    const scale = [5, 4, 3, 2].find((k) => npTextWidth(headline, k) <= 294) || 2;
+    p.text(headline, 22, 96 - 7 * scale - 8, scale, NP.paper);
+  }
+  // Route: line-coloured legs proportional to stops (min 18% each), with nodes and stop ticks.
+  const lines = journey && card.routeLines?.length ? card.routeLines : [];
+  const x0 = 26, x1 = 312, y = 130;
+  if (lines.length) {
+    const total = lines.reduce((sum, l) => sum + Math.max(1, l.stops || 1), 0);
+    let widths = lines.map((l) => Math.max(1, l.stops || 1) / total);
+    widths = widths.map((w) => Math.max(w, 0.18)); const sum = widths.reduce((a, b) => a + b, 0);
+    let cursor = x0; const nodes = [x0];
+    lines.forEach((line, i) => {
+      const w = (x1 - x0) * widths[i] / sum, hex = { NS: NP.ns, EW: NP.ew, CG: NP.ew }[line.id] || LINE_COLORS[line.id] || NP.grey;
+      p.rect(cursor, y, w, 4, hex);
+      const stops = Math.max(1, line.stops || 1);
+      for (let k = 1; k < stops; k++) p.rect(Math.round(cursor + (w * k) / stops) - 1, y + 4, 2, 2, NP.paper);
+      cursor += w; nodes.push(cursor);
+    });
+    p.sprite('train', x0 + 40, 116);
+    nodes.forEach((nx, i) => {
+      const end = i === 0 || i === nodes.length - 1;
+      if (end) { p.rect(nx - 4, y - 2, 8, 8, NP.paper); p.rect(nx - 2, y, 4, 4, NP.ink); }
+      else { p.rect(nx - 5, y - 3, 10, 10, NP.ink); p.rect(nx - 3, y - 1, 6, 6, NP.paper); }
+    });
+    const names = card.routeStops || [card.origin, card.destination];
+    const left = p.text(names[0] || '', 22, 145, 1, NP.paper, 1);
+    const rightWidth = npTextWidth(names[names.length - 1] || '');
+    p.text(names[names.length - 1] || '', 316, 145, 1, NP.paper, 1, 'right');
+    // Interchanges are labelled only where they don't collide with the end labels.
+    names.slice(1, -1).forEach((name, i) => {
+      const w = npTextWidth(name), cx = Math.min(Math.max(nodes[i + 1], 22 + left + 8 + w / 2), 316 - rightWidth - 8 - w / 2);
+      if (cx - w / 2 >= 22 + left + 6 && cx + w / 2 <= 316 - rightWidth - 6) p.text(name, cx, 145, 1, NP.paper, 1, 'center');
+    });
+  } else {
+    p.rect(x0, y, x1 - x0, 4, NP.grey);
+    p.text(String(card.unavailable ? card.detail || '' : card.label || card.detail || ''), 22, 145, 1, NP.paper, 1);
+  }
+}
+function npChart(p, series, x, y, w, h) {
+  const rows = (series || []).filter((r) => finite(r.value) && finite(r.m1) && finite(r.m3)).slice(-40);
+  if (rows.length < 2) return;
+  const values = rows.flatMap((r) => [r.value, r.m1, r.m3]);
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+  const cols = Math.floor(w / 2), steps = Math.floor(h / 2) - 1;
+  const at = (field, c) => { const t = (c / (cols - 1)) * (rows.length - 1), i = Math.floor(t), f = t - i; return rows[i][field] + ((rows[Math.min(i + 1, rows.length - 1)][field] - rows[i][field]) * f); };
+  // Back to front: 3M dotted, 1M dashed, O/N solid on top.
+  for (const [field, hex, on] of [['m3', NP.m3, (c) => c % 2 === 0], ['m1', NP.m1, (c) => c % 4 < 2], ['value', NP.on, () => true]]) {
+    let prev = null;
+    for (let c = 0; c < cols; c++) {
+      const row = Math.round(((max - at(field, c)) / span) * steps);
+      if (on(c)) {
+        const top = prev == null ? row : Math.min(prev, row), bottom = prev == null ? row : Math.max(prev, row);
+        p.rect(x + c * 2, y + top * 2, 2, (bottom - top + 1) * 2, hex);
+      }
+      prev = row;
+    }
+  }
+}
+function npMarkets(p, sora, spx) {
+  p.text('SORA', 22, 188, 1, NP.ink, 2);
+  if (!sora || sora.unavailable) p.text('—', 22, 214, 2, NP.muted);
+  else npChart(p, sora.series, 22, 206, 76, 48);
+  const last = sora?.series?.[sora.series.length - 1];
+  [['O/N', 'value', NP.on, (x, y) => p.rect(x, y, 14, 4, NP.on)],
+   ['1M', 'm1', NP.m1, (x, y) => { p.rect(x, y, 4, 4, NP.m1); p.rect(x + 8, y, 4, 4, NP.m1); }],
+   ['3M', 'm3', NP.m3, (x, y) => { for (let k = 0; k < 4; k++) p.rect(x + k * 4, y, 2, 4, NP.m3); }]].forEach(([label, field, hex, swatch], i) => {
+    const rowY = 202 + i * 18;
+    swatch(106, rowY + 7);
+    p.text(label, 125, rowY + 5, 1, NP.ink, 1);
+    const value = last && finite(last[field]) && !sora.unavailable ? last[field].toFixed(2) : '—';
+    // Cached or out-of-date rates stay visible but muted, so stale numbers never look live.
+    p.text(value, 157, rowY + 2, 2, sora?.warning ? NP.muted : NP.ink, 1);
+  });
+  p.text('SPY PE', 316, 188, 1, NP.ink, 2, 'right');
+  const pe = spx && !spx.unavailable && finite(spx.value) ? spx.value : null;
+  if (pe == null) { p.text('—', 316, 206, 3, NP.muted, 1, 'right'); return; }
+  // US hours mean the quote is usually hours old in Singapore; only mute a truly stale snapshot.
+  const peHex = !spx.quote && validIso(spx.epsDate || '') && isoAge(spx.epsDate) > 4 ? NP.muted : NP.ink;
+  const xw = p.text('×', 316, 213, 2, peHex, 1, 'right');
+  p.text(pe.toFixed(2), 316 - xw - 4, 206, 3, peHex, 1, 'right');
+  // 16–26× valuation track; dithered band with an ink needle at the current multiple.
+  const bx = 252, by = 236;
+  for (let tx = 0; tx < 64; tx += 4) { p.rect(bx + tx, by + 2, 2, 2, NP.ink); p.rect(bx + tx + 2, by + 4, 2, 2, NP.ink); }
+  const pos = Math.max(0, Math.min(61, Math.round(((pe - 16) / 10) * 61)));
+  p.rect(bx + pos, by, 3, 8, NP.ink);
+}
+function npWeather(p, weather) {
+  const regions = WEATHER_REGIONS, cellX = (i) => 68 + i * 30, rowY = (r) => 282 + r * 20;
+  const current = regions.indexOf(weather?.region);
+  if (current >= 0) p.round(cellX(current), 263, 30, 82, 3, NP.ink);
+  regions.forEach((region, i) => p.text(region[0].toUpperCase(), cellX(i) + 15, 270, 1, i === current ? NP.paper : NP.ink, 1, 'center'));
+  const value = weather?.value, periods = value?.periods || [];
+  if (finite(value?.low) && finite(value?.high)) p.text(`${Math.round(value.low)}-${Math.round(value.high)}°`, 316, 270, 1, NP.ink, 1, 'right');
+  [0, 1, 2].forEach((r) => {
+    const period = periods[r];
+    p.text(period ? periodShort(period) : ['AFT', 'NIGHT', 'MORN'][r], 22, rowY(r) + 7, 1, NP.ink, 2);
+    regions.forEach((region, i) => {
+      const kind = period?.regions?.[region];
+      if (!kind) { p.rect(cellX(i) + 12, rowY(r) + 9, 6, 2, i === current ? NP.paper : NP.grey); return; }
+      const sprite = NP_SPRITES[kind];
+      p.sprite(kind, cellX(i) + (30 - sprite.w) / 2, rowY(r) + 2, i === current);
+    });
+  });
+}
+function buildNightPlatform(widget, cards, dimension) {
+  const byKey = Object.fromEntries(cards.map((c) => [c.key, c]));
+  const p = npPainter(dimension);
+  p.rect(-20, -20, 378, 394, NP.paper);
+  npHero(p, byKey.train || emptyCard('train', 'LAST TRAIN', 'Train data unavailable', 'Open the train dashboard', PD.trainSite));
+  npMarkets(p, byKey.sora, byKey.spx);
+  npWeather(p, byKey.weather);
+  p.sprite('tennis', 261, 313);
+  p.sprite('film', 299, 317);
+  widget.backgroundImage = p.ctx.getImage();
+  widget.backgroundColor = color(NP.paper);
+  widget.url = byKey.train?.url || PD.trainSite;
+  // Invisible tap zones laid over the drawing (design units × scale).
+  const S = (v) => v * p.s;
+  widget.setPadding(p.oy, p.ox, p.oy, p.ox);
+  const zone = (parent, width, height, url) => { const z = column(parent, S(width), S(height)); if (url) z.url = url; return z; };
+  const top = fixedRow(widget, S(338), S(178)); zone(top, 338, 178, byKey.train?.url || PD.trainSite);
+  const middle = fixedRow(widget, S(338), S(80));
+  zone(middle, 232, 80, byKey.sora?.url || PD.soraSite); zone(middle, 106, 80, byKey.spx?.url || PD.spxSite);
+  const bottom = fixedRow(widget, S(338), S(96));
+  zone(bottom, 246, 96, PD.weatherSite);
+  const links = column(bottom, S(92), S(96)); links.addSpacer(S(50));
+  const buttons = fixedRow(links, S(92), S(36));
+  zone(buttons, 10, 36, null); zone(buttons, 36, 36, PD.courtsSite); zone(buttons, 36, 36, PD.seerrSite); zone(buttons, 10, 36, null);
+  links.addSpacer(S(10));
+  return widget;
+}
 function buildWidget(cards, family) {
   const widget = new ListWidget(); widget.backgroundColor = color(COLORS.background);
   widget.url = cards[0]?.url || PD.site;
@@ -743,6 +1057,7 @@ function buildWidget(cards, family) {
     }
     return widget;
   }
+  if (family === 'large' || family === 'extraLarge') return buildNightPlatform(widget, cards, widgetDimensions('large'));
   const dimension = widgetDimensions(family), pad = family === 'medium' ? 10 : 12;
   widget.setPadding(pad, pad, pad, pad); widget.backgroundImage = backdrop(dimension.width, dimension.height);
   const width = dimension.width - pad * 2, height = dimension.height - pad * 2;
@@ -849,7 +1164,7 @@ async function run() {
     if (!family) { Script.complete(); return; }
   }
   const keys = chosenCards(family, args.widgetParameter);
-  const needsLocation = keys.includes('train') && !settings.origin || keys.includes('air') && settings.airConsent && settings.airMode === 'auto';
+  const needsLocation = (keys.includes('train') || keys.includes('weather')) && !settings.origin || keys.includes('air') && settings.airConsent && settings.airMode === 'auto';
   const locationPromise = needsLocation ? currentLocation(settings) : Promise.resolve({ value: settings.location, cached: true });
   const loaders = {
     sora: soraCard, spx: spxCard,
@@ -863,6 +1178,7 @@ async function run() {
       return trainCard(settings, location, data, coordinates);
     },
     air: async () => airCard(settings, await locationPromise),
+    weather: async () => weatherCard(await locationPromise),
   };
   const cards = await Promise.all(keys.map((key) => loaders[key]()));
   const widget = buildWidget(cards, family);
