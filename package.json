@@ -10,7 +10,8 @@
     "test:widgets": "node scripts/test-widgets.mjs",
     "test:pocket": "node scripts/test-pocket-desk.mjs",
     "test:spx": "node scripts/test-spx-quote.mjs",
-    "test:stations": "node scripts/test-station-coordinates.mjs"
+    "test:stations": "node scripts/test-station-coordinates.mjs",
+    "preview:widget": "node scripts/render-large.mjs public/preview/night-platform.svg && node scripts/render-large.mjs public/preview/night-platform-home.svg --origin=lakeside"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

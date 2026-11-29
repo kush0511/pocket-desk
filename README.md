@@ -1,21 +1,24 @@
 # Pocket Desk
 
-NIGHT SHIFT: an expressive, source-labelled Scriptable instrument panel for your iPhone Home Screen or Today View.
+NIGHT PLATFORM: a pixel-art Scriptable widget for your iPhone Home Screen.
 
 **Install and preview:** https://kush0511.github.io/pocket-desk/
 
-The large widget combines four distinctly shaped instruments:
+The large widget is one pixel-drawn platform, and every section taps through to its own page:
 
-- **SORA:** overnight rate, 1M and 3M compounded rates, a real three-series history chart, and observation date, using the public sheet behind [SORA Rates](https://kush0511.github.io/sora-rates/).
-- **S&P 500:** next-12-month forward P/E on a calibrated 16–26× dial, using the latest available Yahoo S&P 500 index quote and dated earnings snapshot behind [Valuation Bands](https://kush0511.github.io/spy-valuation-bands/). The dial is a visual reference, not an investment recommendation; values outside its range remain visible numerically.
-- **Last train:** a full-width orange journey ticket with line-coloured route segments and nearest mapped MRT exit → Lakeside by default, calculated using the [Last Train Home](https://kush0511.github.io/sg-last-train-home/) routing engine. Manual origin/destination and transfer buffer are configurable.
-- **Air quality:** a radial US AQI model instrument for your selected location, with source time and CAMS/Open-Meteo attribution. This is not a nearby sensor reading or Singapore PSI.
+- **Last train:** board-by and arrival times in bitmap digits, the route in real MRT line colours with a train sprite, nearest mapped MRT exit → Lakeside by default, calculated with the [Last Train Home](https://kush0511.github.io/sg-last-train-home/) engine. Opens the last-train planner.
+- **SORA:** overnight, 1M and 3M to two decimals with a colour-coded step chart, from the sheet behind [SORA Rates](https://kush0511.github.io/sora-rates/). Opens SORA Rates.
+- **SPY PE:** S&P 500 forward P/E with a needle on a 16–26× track, using the latest index quote and the dated earnings snapshot behind [Valuation Bands](https://kush0511.github.io/spy-valuation-bands/). Not investment advice. Opens Valuation Bands.
+- **Weather:** NEA's 24-hour forecast from data.gov.sg for all five regions across afternoon, night and morning, with your current region inverted. Opens NEA.
+- **Courts and Seerr:** icon-only buttons for courts.kushlu.com and seerr.kushlu.com.
+
+Stale or cached rates are drawn muted instead of looking live. Preview images on the site are rendered from the script itself with sample data (`npm run preview:widget`).
 
 ## Install on iPhone
 
 1. Install [Scriptable](https://apps.apple.com/app/scriptable/id1405459188).
 2. Open the Pocket Desk site, tap **Copy script**, create a script in Scriptable with **+**, paste, and name it **Pocket Desk**. The download is `public/scriptable/pocket-desk.js`.
-3. Run it once in Scriptable. Choose **Set up last train** to enable nearest-MRT location or enter stations manually. Lakeside is the default destination. Enable air quality separately after reviewing its location-sharing prompt.
+3. Run it once in Scriptable. Choose **Set up last train** to enable nearest-MRT location or enter stations manually. Lakeside is the default destination. Location also picks your forecast region on the phone. Air quality (small and medium only) is a separate opt-in.
 4. Long-press your Home Screen or Today View, add a **Scriptable** widget, choose **Large**, and set its script to Pocket Desk in **Edit Widget**.
 5. To update later, replace the script contents. Settings are kept separately in Scriptable's local documents, so replacing code does not erase them.
 
@@ -25,13 +28,13 @@ Set **Parameter** in the installed widget's **Edit Widget** panel:
 
 | Size | Parameter | Cards |
 | --- | --- | --- |
-| Large | blank | All four |
+| Large | blank | Night Platform: train, SORA, SPY PE, NEA forecast, Courts, Seerr |
 | Medium | blank or `markets` | SORA + S&P 500 |
 | Medium | `local` | Last train + air quality |
 | Medium | `sora,air` (or any two supported card names) | Your chosen pair |
 | Small | `sora`, `spx`, `train`, or `air` | One focused card |
 
-Medium/large cards link separately. Small widgets have one tap target. The site preview is a web illustration with sample values, not an iPhone screenshot or a live financial/transport display.
+Medium and large sections link separately. Small widgets have one tap target. Air quality is available on small and medium widgets only.
 
 ## Location and reliability
 
