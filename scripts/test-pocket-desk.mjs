@@ -142,7 +142,7 @@ function runtime({ family = 'large', parameter = '', width = 390, height = 844, 
     },
   };
 }
-function imageNodes(node, out = []) { if (node.kind === 'image') out.push(node); for (const child of node.children || []) imageNodes(child, out); return out; }
+function imageNodes(node, out = []) { if (node.kind === 'image') out.push(node); if (node.backgroundImage && node.url) out.push({ kind: 'image', image: node.backgroundImage }); for (const child of node.children || []) imageNodes(child, out); return out; }
 function settingsFiles(settings) { return new Map([['/docs/pocket-desk/settings.json', JSON.stringify(settings)]]); }
 function widgetText(rt) { return [...rt.texts.map((t) => t.text),...rt.drawnTexts.map((t) => t.text),...rt.pixelTexts].join(' | '); }
 function assertLayout(node, trail = 'widget') {
@@ -527,12 +527,17 @@ await test('Night Platform links every section and keeps Courts and Seerr icon-o
   const rt=runtime({files:settingsFiles({autoLocation:true})}); await rt.run();
   const zones=[]; const visit=(n)=>{if(n.url&&n!==rt.result)zones.push(n);(n.children||[]).forEach(visit);}; visit(rt.result);
   for(const site of ['sg-last-train-home','sora-rates','spy-valuation-bands','nea.gov.sg','courts.kushlu.com','seerr.kushlu.com']) assert.ok(zones.some((z)=>z.url.includes(site)),site);
-  // iOS ignores taps on empty stacks: every link zone must hold its own drawn tile.
-  for(const zone of zones) { const img=zone.children.find((c)=>c.kind==='image'); assert.ok(img&&img.image.commands.length>0,`${zone.url} zone has visible content`); assert.equal(img.imageSize.width,zone.size.width); assert.equal(img.imageSize.height,zone.size.height); }
+  // Copy of the pre-Night-Platform train card, whose link worked: drawing as the stack background plus solid text.
+  for(const zone of zones) {
+    assert.ok(zone.backgroundImage?.commands.length>0,`${zone.url} zone draws its tile`);
+    assert.equal(zone.backgroundImage.size.width,zone.size.width); assert.equal(zone.backgroundImage.size.height,zone.size.height);
+    const anchor=zone.children.find((c)=>c.kind==='text'); assert.ok(anchor,`${zone.url} zone holds text`);
+    assert.equal(anchor.textColor.alpha,1,'Anchor text is fully opaque'); assert.equal(anchor.textColor.hex,'EFECE3','Anchor is paper on paper');
+  }
   const courts=zones.find((z)=>z.url.includes('courts')), seerr=zones.find((z)=>z.url.includes('seerr'));
   assert.ok(courts.size.width<40&&seerr.size.width<40,'Courts and Seerr are separate small icon targets');
   assert.doesNotMatch(widgetText(rt),/Courts|Seerr/i,'Link buttons carry icons only');
-  assert.equal(rt.texts.length,0,'Large lettering is pixel-drawn, never native text that can ellipsize');
+  assert.ok(rt.texts.every((t)=>t.text==='.'),'Large lettering is pixel-drawn; native text is only the link anchors');
 });
 await test('Night Platform states never invent a departure and highlight the current weather region', async () => {
   for(const [loc,region,title] of [[lakeside,'west','HOME TURF'],[{latitude:35.68,longitude:139.76},null,'WANDER MODE'],[farrer,'central',null]]) {

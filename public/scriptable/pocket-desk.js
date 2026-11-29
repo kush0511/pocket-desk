@@ -8,7 +8,7 @@
 // Train: SG Last Train Home planning model, never a live ETA or service guarantee.
 
 // Shown in the widget corner and the tap probe, so you can tell which build iOS is running.
-const PD_BUILD = 'B6';
+const PD_BUILD = 'B7';
 const PD = {
   version: 1,
   site: 'https://kush0511.github.io/pocket-desk/',
@@ -1090,16 +1090,26 @@ function buildNightPlatform(widget, cards, dimension) {
   p.sprite('tennis', 261, 313);
   p.sprite('film', 299, 317);
   widget.backgroundColor = color(NP.paper);
-  widget.url = byKey.train?.url || PD.trainSite;
+  // A tap that no section link catches opens a chooser of every destination.
+  widget.url = runUrl('open=menu');
   const top = npSnap(p.oy), left = npSnap(p.ox);
   widget.setPadding(top, left, dimension.height - npSnap(p.oy + 354 * p.s), dimension.width - npSnap(p.ox + 338 * p.s));
-  // Tap zones and their links are exactly the 29 Nov layout that worked on the
-  // phone. The leverage block sits in the old forecast-temperature corner, which
-  // keeps that corner's NEA link.
+  // Each tap zone holds its own slice of the drawing (design units).
+  // The card layout before Night Platform opened every link, and its train card
+  // was exactly this: a link stack with a drawn background image and solid text
+  // on top. Night Platform's empty, picture-only and 1%-opacity-text link stacks
+  // never caught a tap. So each zone copies the train card: the drawing is the
+  // background, and one fully opaque character sits on it, coloured paper on the
+  // zone's paper top-left corner so it can't be seen.
   const tile = (parent, zx, zy, zw, zh, url) => {
     const t = npTile(p, zx, zy, zw, zh), stack = column(parent, t.width, t.height);
-    if (url) stack.url = url;
-    addGraphic(stack, t.image, t.width, t.height);
+    if (url) {
+      stack.url = url;
+      stack.backgroundImage = t.image;
+      const anchor = stack.addText('.');
+      anchor.font = Font.systemFont(8); anchor.textColor = color(NP.paper); anchor.lineLimit = 1; anchor.minimumScaleFactor = 1;
+      stack.addSpacer();
+    } else addGraphic(stack, t.image, t.width, t.height);
     return t;
   };
   const row = (zy, zh) => { const a = npSnap(p.oy + zy * p.s), b = npSnap(p.oy + (zy + zh) * p.s); return fixedRow(widget, npSnap(p.ox + 338 * p.s) - left, b - a); };
@@ -1112,7 +1122,7 @@ function buildNightPlatform(widget, cards, dimension) {
   tile(bottom, 0, 258, 246, 96, PD.weatherSite);
   const rightX0 = npSnap(p.ox + 246 * p.s), rightX1 = npSnap(p.ox + 338 * p.s);
   const right = column(bottom, rightX1 - rightX0, npSnap(p.oy + 354 * p.s) - npSnap(p.oy + 258 * p.s));
-  tile(right, 246, 258, 92, 50, PD.weatherSite);
+  tile(right, 246, 258, 92, 50, byKey.leverage?.url || setupUrl('leverage'));
   const yA = npSnap(p.oy + 308 * p.s), yB = npSnap(p.oy + 344 * p.s);
   const buttons = fixedRow(right, rightX1 - rightX0, yB - yA);
   tile(buttons, 246, 308, 10, 36, null);
@@ -1258,12 +1268,13 @@ function tapProbeWidget() {
   const swatch = (hex) => { const c = canvas(W, H); c.setFillColor(color(hex)); c.fillRect(new Rect(0, 0, W, H)); return c.getImage(); };
   const bands = [
     ['A', 'colour + word', (st) => { st.backgroundColor = color('C5F277'); word(st); }],
-    ['B', 'picture only', (st) => { const i = st.addImage(swatch('A4CFFF')); i.imageSize = new Size(W, H); }],
-    ['C', 'picture behind + word', (st) => { st.backgroundImage = swatch('FFB45B'); word(st); }],
+    ['B', 'picture only (Night Platform before B7)', (st) => { const i = st.addImage(swatch('A4CFFF')); i.imageSize = new Size(W, H); }],
+    ['C', 'picture behind + word (Saturday train card)', (st) => { st.backgroundImage = swatch('FFB45B'); word(st); }],
     ['D', 'word only (tap the word)', (st) => { word(st); }],
     ['E', 'colour only', (st) => { st.backgroundColor = color('D9A6E8'); st.addSpacer(); }],
-    ['F', 'picture behind + faint tint', (st) => { st.backgroundImage = swatch('82E8CB'); const t = st.addStack(); t.size = new Size(W, H); t.backgroundColor = new Color(NP.paper, 0.012); }],
-    ['G', 'faint tint over widget picture (Night Platform ' + PD_BUILD + ')', (st) => { st.backgroundColor = new Color(NP.paper, 0.012); st.addSpacer(); }],
+    ['F', 'picture behind + same-colour dot (Night Platform ' + PD_BUILD + ')', (st) => {
+      st.backgroundImage = swatch('82E8CB'); const d = st.addText('.'); d.font = Font.systemFont(8); d.textColor = color('82E8CB'); st.addSpacer(); }],
+    ['G', 'faint 1.2% tint over widget picture (B5)', (st) => { st.backgroundColor = new Color(NP.paper, 0.012); st.addSpacer(); }],
   ];
   function word(st) { st.setPadding(0, 8, 0, 0); const t = st.addText('word'); t.font = Font.boldSystemFont(12); t.textColor = color(NP.ink); st.addSpacer(); }
   // Band G sits on the widget's own background picture, like Night Platform's zones.
