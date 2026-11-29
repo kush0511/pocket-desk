@@ -10,6 +10,7 @@ The large widget is one pixel-drawn platform, and every section taps through to 
 - **SORA:** overnight, 1M and 3M to two decimals with a colour-coded step chart, from the sheet behind [SORA Rates](https://kush0511.github.io/sora-rates/). Opens SORA Rates.
 - **SPY PE:** S&P 500 forward P/E with a needle on a 16–26× track, using the latest index quote and the dated earnings snapshot behind [Valuation Bands](https://kush0511.github.io/spy-valuation-bands/). Not investment advice. Opens Valuation Bands.
 - **Weather:** NEA's 24-hour forecast from data.gov.sg for all five regions across afternoon, night and morning, with your current region inverted. Opens NEA.
+- **Leverage:** IBKR portfolio leverage (gross exposure / NLV) with a needle on a track spanning its 1-year low to high, computed on the phone from read-only Flex Queries (see [IBKR leverage](#ibkr-leverage)). Opens leverage setup.
 - **Courts and Seerr:** icon-only buttons for courts.kushlu.com and seerr.kushlu.com.
 
 Stale or cached rates are drawn muted instead of looking live. Preview images on the site are rendered from the script itself with sample data (`npm run preview:widget`).
@@ -28,7 +29,7 @@ Set **Parameter** in the installed widget's **Edit Widget** panel:
 
 | Size | Parameter | Cards |
 | --- | --- | --- |
-| Large | blank | Night Platform: train, SORA, SPY PE, NEA forecast, Courts, Seerr |
+| Large | blank | Night Platform: train, SORA, SPY PE, NEA forecast, leverage, Courts, Seerr |
 | Medium | blank or `markets` | SORA + S&P 500 |
 | Medium | `local` | Last train + air quality |
 | Medium | `sora,air` (or any two supported card names) | Your chosen pair |
@@ -59,6 +60,16 @@ Medium and large sections link separately. Small widgets have one tap target. Ai
 - Station coordinates: Contains information from **LTA MRT Station Exit (GEOJSON)**, accessed on 2026-10-14 from [data.gov.sg](https://data.gov.sg/datasets/d_b39d3a0871985372d7e1637193335da5/view), made available under the [Singapore Open Data Licence 1.0](https://data.gov.sg/open-data-licence). 146 operating MRT stations and 537 exits matched to the routing-network whitelist. No LRT-only/future station is selected automatically.
 - Air quality: [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api), CAMS model data.
 
+## IBKR leverage
+
+There's no server. Once a day the phone fetches a read-only IBKR Flex Query and computes leverage itself, using the module `public/scriptable/pocket-desk-leverage.js`.
+
+1. In Scriptable, create a script named exactly **pocket-desk-leverage** and paste that file's contents. Pocket Desk loads it with `importModule`.
+2. Run Pocket Desk, choose **Set up portfolio leverage**, and enter the Flex token and the daily and history query IDs. They're stored in the iOS Keychain, never in a script.
+3. Choose **Rebuild history** once to fill in the past year.
+
+History is kept in `pocket-desk-leverage.json` in Scriptable's iCloud folder, as ratios only. `public/scriptable/ibkr-leverage-widget.js` is an optional standalone widget (small, medium, large, Lock Screen) that uses the same module. See [leverage/README.md](leverage/README.md) for the formulas, the history reconstruction and the Flex Query setup.
+
 ## Development and verification
 
 ```sh
@@ -67,6 +78,7 @@ npm run lint
 npm run test:pocket
 npm run test:stations
 npm run test:spx
+npm run test:leverage
 PAGES_BASE_PATH=/pocket-desk npm run build
 ```
 

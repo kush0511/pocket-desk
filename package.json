@@ -7,11 +7,13 @@
     "build": "next build --webpack",
     "start": "npx serve out -l 4317",
     "lint": "eslint",
-    "test:widgets": "node scripts/test-widgets.mjs",
+    "test:widgets": "node scripts/test-widgets.mjs && node scripts/test-leverage-widget.mjs",
     "test:pocket": "node scripts/test-pocket-desk.mjs",
     "test:spx": "node scripts/test-spx-quote.mjs",
     "test:stations": "node scripts/test-station-coordinates.mjs",
-    "preview:widget": "node scripts/render-large.mjs public/preview/night-platform.svg && node scripts/render-large.mjs public/preview/night-platform-home.svg --origin=lakeside"
+    "preview:widget": "node scripts/render-large.mjs public/preview/night-platform.svg && node scripts/render-large.mjs public/preview/night-platform-home.svg --origin=lakeside",
+    "test:leverage": "node --test leverage/test/",
+    "build:leverage": "node scripts/build-leverage-module.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
